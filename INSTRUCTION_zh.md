@@ -51,11 +51,23 @@ EEF action的DAgger专家mask固定0，不能从joint来源推断其专家身份
 
 ## 采样与同步
 
-原厂视觉写SHM，Collector只读。左右手使用JPEG流，无直接BGR手部回退。
+原厂视觉写共享内存，Collector只读。以下两条读取路径不同：
+
+**旧 SHM / SHM2（`--image-source shm`）**：左右手使用JPEG流，无直接BGR手部回退。
 ShmCameraReader复用只读文件描述符，每次检查尺寸，检测生产者替换后重新打开；支持旧元数据及SHM2。
 使用pread而非mmap，避免生产者截断文件引发映射SIGBUS；不缓存旧图像作为新帧。
 读取当前发布槽，复制前后核对元数据；不调用SDK sequential，也不保证读取生产者所有帧。
 同次轮询先复制各路图像，再批量解码；时间戳未变化不重复入FIFO。
+
+**S3 ALSHM（`--image-source alshm`）**：使用厂商 SDK 非阻塞顺序读取；RGB-D 来自同一次发布。
+手部首选 JPEG；仅在能用源帧号、capture ID、尺寸和时间顺序确认是同一次真实曝光时，才从同源 decoded 环取回漏读的腕部帧。
+按 SDK 的主机发布时间匹配，不是硬件曝光同步；无有效发布时间就报错。起录前完成一次完整 Python 垃圾回收，运行中 GC 仍启用。
+以手为参考时，若头部候选全部过早，最多再等两次轮询的时间，且不能越过参考帧新鲜度上限；候选全部过晚则不追加等待。
+遇到积压时，每次相机轮询最多多处理一个已就绪的参考帧，不跳过参考帧，不放宽 30 ms 默认阈值。
+
+查 `dataset/sync_log.jsonl` 的 `episode_invalidated`：相机不匹配时，`signed_camera_minus_anchor_ms` 为正表示候选晚于参考。
+`capture_diagnostics.sdk_reads` 保留各路最近 16 条发布/读取时间、源帧号与 SDK gap；`image_fifos` 列出当前队列与最近选择。
+SDK gap 说明读取端错过了发布，不等于相机没曝光；结合 `last_shm_poll_gap_ms` 和 `recent_gc_pause` 判断是否有读端停顿。
 
 JPEG_DECODER=auto优先nvJPEG，启动失败才回退OpenCV；nvjpeg严格要求GPU，opencv强制CPU。
 GPU输出归一为独立的CPU RGB HWC数组；原始深度不走JPEG。
@@ -65,7 +77,7 @@ GPU输出归一为独立的CPU RGB HWC数组；原始深度不走JPEG。
 state使用两侧有效样本插值，action只允许过去的因果目标。
 等待窗口是max(同步误差, state插值跨度)，不是每帧运算时限。
 停流、过旧、同步超限、参考间隔异常、活跃FIFO溢出会使整条invalid，不补帧掩盖。
-不可信时间戳回退接收时间，软件时间差不能作为硬件曝光同步证明。
+旧 SHM 的不可信时间戳会回退到接收时间；两条路径的软件时间差都不能作为硬件曝光同步证明。
 
 ## 写入、后台保存与恢复
 
