@@ -27,6 +27,16 @@ def feature(names, dtype="float32"):
     return {"dtype": dtype, "shape": (len(names),), "names": names}
 
 
+def open_sensor(reader_type, name, would_block):
+    """A native writer can hold the ring briefly during open. Startup only."""
+    for delay in (.005, .010, .020):
+        try:
+            return reader_type.open(name, start="latest")
+        except would_block:
+            time.sleep(delay)
+    return reader_type.open(name, start="latest")
+
+
 @dataclass(frozen=True)
 class SensorSample:
     stamp_sec: float
@@ -89,9 +99,11 @@ def decode_packet(frame, kind, side):
 
 
 class HandSensorCapture:
+    would_block = ()  # Older transports need not expose a distinct busy exception.
+
     def __init__(self, with_force, with_tactile, buffer_size, events=None):
         try:
-            from autolife_robot_sdk.shm import ReadStatus, ShmError
+            from autolife_robot_sdk import shm
             if with_force:
                 from autolife_robot_sdk.shm.force_rs import ForceReader
             if with_tactile:
@@ -99,8 +111,9 @@ class HandSensorCapture:
         except ImportError as exc:
             raise RuntimeError("Hand sensor recording requires the Autolife SDK 3.x in LEROBOT_PY") from exc
 
-        self.shm_error = ShmError
-        self.lost = (ReadStatus.CLOSED, ReadStatus.OWNER_LOST)
+        self.shm_error = shm.ShmError
+        self.would_block = getattr(shm, "WouldBlockError", ())
+        self.lost = (shm.ReadStatus.CLOSED, shm.ReadStatus.OWNER_LOST)
         self.lock = Lock()
         self.stopping = Event()
         self.worker = None
@@ -121,8 +134,8 @@ class HandSensorCapture:
                     prefix = "force_sensor" if kind == "force" else "tactile"
                     name = f"alshm_{prefix}_hand_{side}_{model}"
                     try:
-                        self.streams[key] = (kind, side, reader_type.open(name, start="latest"))
-                    except (OSError, ShmError) as exc:
+                        self.streams[key] = (kind, side, open_sensor(reader_type, name, self.would_block))
+                    except (OSError, self.shm_error) as exc:
                         raise RuntimeError(f"Required hand sensor {name} is unavailable: {exc}") from exc
                     self.samples[key] = deque(maxlen=buffer_size)
                     if kind == "force":
@@ -169,6 +182,10 @@ class HandSensorCapture:
                     ring.append(sample)
                 if kind == "tactile" and self.events is not None:
                     self.events.observe(side, sample.as_touch())
+            except self.would_block:
+                # Busy is not a new measurement. Keep the original timestamps;
+                # problems() and match() still reject missing/stale inputs.
+                continue
             except (OSError, ValueError, KeyError, StopIteration, self.shm_error) as exc:
                 with self.lock:
                     self.samples[key].clear()

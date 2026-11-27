@@ -2546,6 +2546,20 @@ class OfficialLeRobotRecorder(Node):
             raise RuntimeError('Background save failed; raw jobs retained; restart with BACKGROUND_SAVE=1 for recovery')
 
 
+def gc_pause_observer(node):
+    """Use the same pause measurement in the deployed process and passive tests."""
+    started = {}
+    def observe(phase, info):
+        generation = info['generation']
+        if phase == 'start':
+            started[generation] = time.perf_counter()
+        elif generation in started:
+            duration_ms = (time.perf_counter() - started.pop(generation)) * 1000
+            if duration_ms >= 20:
+                node._recent_gc_pause = dict(generation=generation, duration_ms=duration_ms, wall_time=time.time())
+    return observe
+
+
 def main(args=None) -> None:
     if args is None:
         args = parse_args()
@@ -2565,15 +2579,7 @@ def main(args=None) -> None:
           flush=True)
     rclpy.init()
     node = OfficialLeRobotRecorder(args)
-    gc_started = {}
-    def record_gc_pause(phase, info):
-        generation = info['generation']
-        if phase == 'start':
-            gc_started[generation] = time.perf_counter()
-        elif generation in gc_started:
-            duration_ms = (time.perf_counter() - gc_started.pop(generation)) * 1000
-            if duration_ms >= 20:
-                node._recent_gc_pause = dict(generation=generation, duration_ms=duration_ms, wall_time=time.time())
+    record_gc_pause = gc_pause_observer(node)
     gc.callbacks.append(record_gc_pause)
     executor = SingleThreadedExecutor()
     executor.add_node(node)

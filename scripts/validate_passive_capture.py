@@ -98,6 +98,8 @@ def main():
         setattr(mod.OfficialLeRobotRecorder, name, measured)
     mod.rclpy.init()
     node = mod.OfficialLeRobotRecorder(args)
+    observer = mod.gc_pause_observer(node)
+    mod.gc.callbacks.append(observer)
     executor = mod.SingleThreadedExecutor()
     executor.add_node(node)
     result = {'output': str(base), 'collector': str(opts.collector_root),
@@ -145,12 +147,14 @@ def main():
                      'invalid': node.episode_invalid,
                      'reason': getattr(node, 'episode_invalid_reason', None)}
             result['trials'].append(trial)
+            trial['last_gc_pause'] = dict(getattr(node, '_recent_gc_pause', {}))
             print(json.dumps(trial), flush=True)
             if opts.save_validation and not trial['invalid'] and trial['frames'] and not yielding.is_set():
                 trial['saved'] = node.save_current_episode('authorized-validation-only')
             else:
                 trial['discarded'] = node.discard_current_episode('passive-validation-discard')
     finally:
+        mod.gc.callbacks.remove(observer)
         stopping.set()
         monitor.join(timeout=2)
         # Never let finish() commit a partial trial if the watchdog or a callback failed.

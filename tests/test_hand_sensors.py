@@ -2,11 +2,11 @@ import unittest
 from collections import deque
 from threading import Lock
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hand_sensors import HandSensorCapture, decode_packet, tactile_points
+from hand_sensors import HandSensorCapture, decode_packet, open_sensor, tactile_points
 
 
 class NumericFrame:
@@ -22,6 +22,47 @@ class NumericFrame:
 
 
 class HandSensorsTest(unittest.TestCase):
+    @patch('hand_sensors.time.sleep')
+    def test_only_transient_busy_is_retried_at_startup(self, sleep):
+        class Busy(RuntimeError):
+            pass
+        reader = Mock()
+        reader.open.side_effect = [Busy(), 'handle']
+        self.assertEqual(open_sensor(reader, 'sensor', Busy), 'handle')
+        sleep.assert_called_once_with(.005)
+        reader.reset_mock()
+        reader.open.side_effect = Busy()
+        with self.assertRaises(Busy):
+            open_sensor(reader, 'sensor', Busy)
+        self.assertEqual(reader.open.call_count, 4)
+        reader.reset_mock()
+        reader.open.side_effect = FileNotFoundError()
+        with self.assertRaises(FileNotFoundError):
+            open_sensor(reader, 'sensor', Busy)
+        reader.open.assert_called_once()
+
+    def test_busy_poll_keeps_original_timestamp_but_hard_error_clears_history(self):
+        class Busy(RuntimeError):
+            pass
+        key = 'observation.force.right'
+        t = 1_795_000_000.
+        packet = NumericFrame(force=np.zeros((1,3)), torque=np.zeros((1,3)),
+                              host_receipt_epoch_s=np.array([t]))
+        reader = Mock()
+        reader.read.side_effect = [SimpleNamespace(frame=packet, status='ok'), Busy(), OSError('lost')]
+        capture = HandSensorCapture.__new__(HandSensorCapture)
+        capture.streams = {key: ('force', 'right', reader)}
+        capture.samples, capture.errors = {key: deque(maxlen=2)}, {}
+        capture.lost, capture.shm_error, capture.would_block, capture.lock = (), RuntimeError, Busy, Lock()
+        capture.poll()
+        capture.poll()
+        self.assertEqual([s.stamp_sec for s in capture.samples[key]], [t])
+        with self.assertRaisesRegex(ValueError, 'no fresh sample'):
+            capture.match(t, t + .2, .03, .15)
+        capture.poll()
+        self.assertFalse(capture.samples[key])
+        self.assertEqual(capture.errors[key], 'lost')
+
     def test_wrench_order_and_stale_frame_rejection(self):
         stamp = 1_795_000_000.0
         packet = NumericFrame(
