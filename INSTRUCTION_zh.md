@@ -69,6 +69,13 @@ ShmCameraReader复用只读文件描述符，每次检查尺寸，检测生产�
 `capture_diagnostics.sdk_reads` 保留各路最近 16 条发布/读取时间、源帧号与 SDK gap；`image_fifos` 列出当前队列与最近选择。
 SDK gap 说明读取端错过了发布，不等于相机没曝光；结合 `last_shm_poll_gap_ms` 和 `recent_gc_pause` 判断是否有读端停顿。
 
+344 的可选头部配置：`~/.config/autolife-collector/s3-head-color-device` 只放一行经过核对的
+`/dev/v4l/by-path/...` 彩色节点。没有该文件不改任何相机。30 FPS 的 ALSHM 彩色头部采集才启用：
+核对 D435i 彩色接口和已设置的 60 Hz YUYV 格式，仅在本次会话禁止曝光动态降帧，保留自动曝光；
+正常退出恢复原值，不改原厂服务。强杀时可能来不及恢复；344 原值为 1，可运行
+`v4l2-ctl -d "$(cat ~/.config/autolife-collector/s3-head-color-device)" --set-ctrl=exposure_dynamic_framerate=1`。
+暗处须复核亮度与噪声，不要照抄设备地址到其他机器人。
+
 JPEG_DECODER=auto优先nvJPEG，启动失败才回退OpenCV；nvjpeg严格要求GPU，opencv强制CPU。
 GPU输出归一为独立的CPU RGB HWC数组；原始深度不走JPEG。
 运行中GPU错误使本条invalid并停止录制器，不静默换后端、不复用旧图像。

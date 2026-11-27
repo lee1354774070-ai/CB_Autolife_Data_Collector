@@ -68,6 +68,13 @@ to 16 recent metadata records per stream; `image_fifos` shows pending timestamps
 An SDK gap means the reader missed publications, not necessarily that the sensor missed exposures.
 Compare it with `last_shm_poll_gap_ms` and `recent_gc_pause` to identify reader stalls.
 
+Optional 344 profile: `~/.config/autolife-collector/s3-head-color-device` contains one verified
+`/dev/v4l/by-path/...` color node. No file means no camera setting is changed. At 30 dataset FPS with
+ALSHM head color, the recorder verifies a D435i color interface already configured for 60 Hz YUYV, disables
+exposure-driven frame-rate changes for the session, and retains auto exposure. Normal exit restores the old
+value; after SIGKILL it may need manual restoration (344 factory value: `exposure_dynamic_framerate=1`).
+Recheck image quality under different lighting. Do not copy another robot's device path.
+
 JPEG_DECODER=auto prefers nvJPEG, falling back to OpenCV only during initialization.
 nvjpeg is strict; opencv forces CPU. GPU outputs are owned CPU RGB HWC arrays. Raw depth bypasses JPEG.
 Runtime GPU failure invalidates the active episode and stops recording; it never silently changes backend.

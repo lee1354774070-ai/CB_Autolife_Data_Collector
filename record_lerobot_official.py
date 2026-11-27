@@ -394,6 +394,7 @@ class OfficialLeRobotRecorder(Node):
         self.shm_readers = ({name: ShmCameraReader(CAMERA_SPECS[name]) for name in args.cameras}
                             if args.image_source == 'shm' else {})
         self.alshm_reader = None
+        self.head_cadence = None
         self._pending_sdk_head = None  # (anchor timestamp, monotonic retry deadline)
         self._last_catchup_anchor = None
         self._catchup_attempts = 0
@@ -553,6 +554,9 @@ class OfficialLeRobotRecorder(Node):
             raise RuntimeError('Image capture requires a complete joint-state packet first')
         if getattr(self.args, "image_source", "shm") == "alshm":
             from alshm_camera import AlshmCameraReader
+            if self.args.fps == 30 and "rgbd_head_color" in self.args.cameras:
+                from s3_camera_cadence import acquire
+                self.head_cadence = acquire(self.get_logger())
             self.alshm_reader = AlshmCameraReader(self.args.cameras, logger=self.get_logger())
         self.jpeg_decoder = select_jpeg_decoder(
             self.args.jpeg_decoder, self.args.jpeg_device, self.get_logger())
@@ -2529,6 +2533,9 @@ class OfficialLeRobotRecorder(Node):
                     and not self.episode_store.journal.exists()):
                 self.episode_store.discard()
         finally:
+            if self.head_cadence is not None:
+                self.head_cadence.close()
+                self.head_cadence = None
             if getattr(self, 'background_saves', None):
                 self.background_saves.close()
             for reader in self.shm_readers.values():
