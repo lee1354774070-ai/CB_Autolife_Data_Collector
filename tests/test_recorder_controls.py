@@ -25,6 +25,7 @@ def Mock(*args, **kwargs):
     kwargs.setdefault("_last_shm_poll_sec", time.time())
     kwargs.setdefault("shm_readers", {})
     kwargs.setdefault("alshm_reader", None)
+    kwargs.setdefault("_camera_choices", {})
     kwargs.setdefault("hand_sensors", None)
     kwargs.setdefault("tactile_events", None)
     node = BaseMock(*args, **kwargs)

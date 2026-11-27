@@ -1,3 +1,4 @@
+from collections import deque
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
@@ -24,6 +25,7 @@ class WristRecoveryTest(unittest.TestCase):
         reader.formats = {"BGR": (PIXEL_FORMAT_BGR, 3, 1), "MJPG": (PIXEL_FORMAT_MJPEG, 3, 0)}
         reader.logger = Mock()
         reader.last_wrists = {}
+        reader.history = {"hand_right": deque(maxlen=16)}
         reader.decoded_wrists = {"hand_right": NS(spec=NS(slots=4))}
         self.decoded = Mock()
         self.decoded.read.side_effect = [candidate, NS(status="no_data", frame=None)]
@@ -45,6 +47,10 @@ class WristRecoveryTest(unittest.TestCase):
         reader.open_camera_channel.assert_called_once_with(reader.decoded_wrists["hand_right"], start="oldest")
         self.decoded.close.assert_called_once()
         reader.logger.info.assert_called_once()
+        trace = reader.diagnostics()["hand_right"]
+        self.assertEqual([entry["source_frame_id"] for entry in trace], [5488, 5489, 5490])
+        self.assertEqual(trace[1]["read_status"], "verified_decoded_recovery")
+        self.assertNotIn("data", trace[0])
 
     def test_rejects_nonmatching_capture_id_or_stale_timestamp(self):
         for candidate in (packet(5489, 1, 34, "BGR", bytes(12)),
@@ -62,6 +68,18 @@ class WristRecoveryTest(unittest.TestCase):
         reader.read_frames()
         self.assertEqual(len(reader.read_frames()), 1)
         reader.open_camera_channel.assert_not_called()
+
+    def test_history_is_bounded_and_includes_native_gap_without_a_frame(self):
+        reader = self.make_reader(None)
+        reader.readers[0][1].read.side_effect = [
+            *(packet(i, i, i * 33, "MJPG", b"x") for i in range(20)),
+            NS(status="gap", gap_count=3, frame=None), NS(status="no_data", gap_count=0, frame=None)]
+        for _ in range(22):
+            reader.read_frames()
+        rows = reader.diagnostics()["hand_right"]
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(rows[0]["source_frame_id"], 5)
+        self.assertEqual((rows[-1]["publish_ns"], rows[-1]["sdk_gap_count"]), (None, 3))
 
     def test_optional_sdk_fields_and_malformed_auxiliary_never_hide_the_jpeg(self):
         for failure in ("missing_primary_id", "missing_aux_id", "truncated_aux_pixels", "bad_slot_metadata"):

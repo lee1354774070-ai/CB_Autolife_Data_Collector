@@ -46,6 +46,10 @@ class ShmFrame:
     pixel_format: int
     byte_count: int
     data: bytes
+    # Optional SDK metadata, never inferred from publisher sequence or wall time.
+    source_frame_id: int | None = None
+    capture_id: int | None = None
+    capture_monotonic_ns: int | None = None
 
 
 def _decode_shm2_metadata(raw: bytes) -> tuple[int, ...] | None:

@@ -394,6 +394,10 @@ class OfficialLeRobotRecorder(Node):
         self.shm_readers = ({name: ShmCameraReader(CAMERA_SPECS[name]) for name in args.cameras}
                             if args.image_source == 'shm' else {})
         self.alshm_reader = None
+        self._pending_sdk_head = None  # (anchor timestamp, monotonic retry deadline)
+        self._last_catchup_anchor = None
+        self._catchup_attempts = 0
+        self._camera_choices = {name: deque(maxlen=8) for name in args.cameras}
         self.hand_sensors = None
         self.tactile_events = None
         self.hardware_video_encoder = None
@@ -617,6 +621,12 @@ class OfficialLeRobotRecorder(Node):
                 is_depth_map=camera_name in self.args.depth_cameras,
             )
             self.last_shm_timestamps[spec.meta_path] = frame.timestamp_ns
+
+        # Polls can retry a waiting head or drain one extra ready anchor.
+        # The normal timer remains responsible for steady-state recording.
+        if self.is_recording and self.alshm_reader is not None:
+            if self._pending_sdk_head is not None or self._sdk_catchup_ready(time.time()):
+                self._record_tick()
 
     def _read_legacy_shm_frames(self):
         metadata_by_camera: dict[str, tuple[Any, tuple[int, ...]]] = {}
@@ -1364,6 +1374,18 @@ class OfficialLeRobotRecorder(Node):
                     }
                 except Exception as exc:
                     evidence['cameras'][name] = {'diagnostic_error': str(exc)}
+        elif self.args.image_source == 'alshm' and self.alshm_reader is not None:
+            try:
+                evidence['sdk_reads'] = self.alshm_reader.diagnostics()
+            except Exception as exc:
+                evidence['sdk_diagnostic_error'] = str(exc)
+            evidence['sdk_catchup_attempts'] = self._catchup_attempts
+            evidence['image_fifos'] = {
+                name: {'length': len(fifo), 'oldest_sec': fifo[0].stamp_sec if fifo else None,
+                       'recent_stamps_sec': [s.stamp_sec for s in list(fifo)[-16:]],
+                       'choices': [dict(frame_index=i, selected_sec=s, earlier_consumed=n)
+                                   for i, s, n in self._camera_choices[name]]}
+                for name, fifo in self.image_buffers.items()}
         return evidence
 
     def _invalidate_episode(self, reason: str, now: float, **details: Any) -> None:
@@ -1373,6 +1395,7 @@ class OfficialLeRobotRecorder(Node):
             return
         self.episodes_invalidated += 1
         self.episode_invalid = True
+        self._pending_sdk_head = None
         self.episode_invalid_reason = reason
         self.is_recording = False
         self._drain_tactile_events(end="episode_invalid")
@@ -1414,9 +1437,64 @@ class OfficialLeRobotRecorder(Node):
         """Remove one matched frame and all older frames from a camera FIFO."""
 
         buffer = self.image_buffers[camera_name]
+        skipped = 0
         while buffer:
             if buffer.popleft() is selected:
+                if self.alshm_reader is not None:
+                    self._camera_choices[camera_name].append((self.current_episode_frames, selected.stamp_sec, skipped))
                 return
+            skipped += 1
+
+    def _sdk_catchup_ready(self, now):
+        """One extra FIFO tick only when two distinct anchors are already ready.
+
+        A 30 Hz timer consuming a 30 Hz feed cannot recover a lost timer tick
+        on its own. Never skip to the newest frame or spin on a waiting anchor.
+        """
+        fifo = self.image_buffers.get(self.sync_reference_camera)
+        if not fifo or len(fifo) < 2:
+            return False
+        cutoff = now - max(self.args.max_sync_delta_sec, self.args.max_state_interpolation_gap_sec)
+        after = self.last_reference_stamp_sec
+        oldest = second = None
+        for sample in fifo:
+            stamp = sample.stamp_sec
+            if sample.received_sec > cutoff or (after is not None and stamp <= after):
+                continue
+            if oldest is None or stamp < oldest:
+                oldest, second = stamp, oldest
+            elif stamp != oldest and (second is None or stamp < second):
+                second = stamp
+        if second is None or self._last_catchup_anchor == oldest:
+            return False
+        self._last_catchup_anchor = oldest
+        self._catchup_attempts += 1
+        return True
+
+    def _defer_sdk_head(self, camera, reference, now):
+        """Allow a lagging SDK head publication at most two additional camera polls.
+
+        The reference stays in its FIFO. Once a newer head packet has passed
+        the upper boundary, sequential reads cannot repair this window. Age,
+        overflow, and the original synchronization tolerance still apply.
+        """
+        if (self.alshm_reader is None or camera not in ("rgbd_head_color", "rgbd_head_depth")
+                or self.sync_reference_camera not in ("hand_left", "hand_right")):
+            return False
+        anchor = reference.stamp_sec
+        if any(s.stamp_sec >= anchor - self.args.max_sync_delta_sec for s in self.image_buffers[camera]):
+            return False
+        tick = time.monotonic()
+        if self._pending_sdk_head is None:
+            budget = min(2 / self.args.image_poll_fps, 1 / self.args.fps,
+                         self.args.max_image_age_sec - (now - reference.received_sec))
+            if budget <= 0:
+                return False
+            self._pending_sdk_head = (anchor, tick + budget)
+            self._wait_for_reference("await_sdk_head", now, anchor_sec=anchor, camera=camera,
+                                     max_extra_wait_ms=budget * 1000)
+        stamp, deadline = self._pending_sdk_head
+        return stamp == anchor and tick < deadline
 
     def _wait_for_camera_buffers(self, now: float) -> bool:
         """Wait for every active camera to contribute its next FIFO sample.
@@ -1679,10 +1757,16 @@ class OfficialLeRobotRecorder(Node):
                 return
             image_sample, image_delta = image_match
             if image_delta > self.args.max_sync_delta_sec:
+                if self._defer_sdk_head(camera_name, reference, now):
+                    return
                 self._invalidate_episode(
                     f"unsynchronized_camera:{camera_name}",
                     now,
                     sync_delta_ms=image_delta * 1000.0,
+                    signed_camera_minus_anchor_ms=(image_sample.stamp_sec - anchor_sec) * 1000,
+                    anchor_stamp_sec=anchor_sec, anchor_camera=reference_name, frame_interval_ms=frame_interval_ms,
+                    candidate_stamp_sec=image_sample.stamp_sec, candidate_read_sec=image_sample.received_sec,
+                    max_delta_ms=self.args.max_sync_delta_sec * 1000, frame_index=self.current_episode_frames,
                 )
                 return
             image_age = now - image_sample.received_sec
@@ -1749,6 +1833,7 @@ class OfficialLeRobotRecorder(Node):
         for camera_name, image_sample in matched_images.items():
             self._consume_image_sample(camera_name, image_sample)
         self.last_reference_stamp_sec = anchor_sec
+        self._pending_sdk_head = None
         self.last_episode_anchor_stamp_sec = anchor_sec
         self.frames_written += 1
         self.session_frames_written += 1
@@ -1858,6 +1943,11 @@ class OfficialLeRobotRecorder(Node):
 
         self.current_episode_frames = 0
         self.is_recording = False
+        self._pending_sdk_head = None
+        self._last_catchup_anchor = None
+        self._catchup_attempts = 0
+        for choices in self._camera_choices.values():
+            choices.clear()
         self.episode_invalid = False
         self.episode_invalid_reason = None
         self.last_episode_anchor_stamp_sec = None

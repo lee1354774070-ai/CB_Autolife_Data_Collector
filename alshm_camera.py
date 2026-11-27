@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from numbers import Integral
 import time
 
@@ -42,6 +43,7 @@ class AlshmCameraReader:
             PixelFormat.MJPG: (PIXEL_FORMAT_MJPEG, 3, 0),
         }
         requested = set(camera_names)
+        self.history = {name: deque(maxlen=16) for name in requested}
         found = set()
         try:
             channels = {channel.spec.name.lstrip("/"): channel for channel in robot_camera_channels(
@@ -73,7 +75,22 @@ class AlshmCameraReader:
         data = bytes(plane.data)
         if bytes_per_channel and len(data) != plane.width * plane.height * channels * bytes_per_channel:
             data = plane.numpy().tobytes()
-        return ShmFrame(timestamp, plane.width, plane.height, channels, pixel_format, len(data), data)
+        return ShmFrame(timestamp, plane.width, plane.height, channels, pixel_format, len(data), data,
+                        getattr(plane, "source_frame_id", None), getattr(plane, "capture_id", None),
+                        getattr(plane, "capture_monotonic_ns", None))
+
+    def _remember(self, name, frame, received, status, gaps):
+        # Metadata ONLY. Retaining SDK views or copied pixels here would keep
+        # large buffers alive and could disturb the producer we are diagnosing.
+        self.history[name].append((frame.timestamp_ns if frame else None, received,
+                                   frame.source_frame_id if frame else None,
+                                   frame.capture_id if frame else None,
+                                   frame.capture_monotonic_ns if frame else None, status, gaps))
+
+    def diagnostics(self):
+        keys = ("publish_ns", "read_sec", "source_frame_id", "capture_id",
+                "capture_monotonic_ns", "read_status", "sdk_gap_count")
+        return {name: [dict(zip(keys, row)) for row in rows] for name, rows in self.history.items()}
 
     def _recover_wrist_gap(self, name, plane, timestamp):
         # Older SDKs can expose a perfectly valid JPEG without exposure IDs.
@@ -156,7 +173,12 @@ class AlshmCameraReader:
                 raise RuntimeError(f"{channel} camera read failed: {exc}") from exc
             if result.status in self.publisher_lost:
                 raise RuntimeError(f"{channel} camera publisher {result.status.value}. Restart collection after it is ready.")
+            status = getattr(result.status, "value", result.status)
+            gaps = getattr(result, "gap_count", 0)
             if result.frame is None:
+                if gaps or status in ("epoch_changed", "generation_changed"):
+                    for name in sensors.values():
+                        self._remember(name, None, time.time(), status, gaps)
                 continue
             received_sec = time.time()
             planes = {plane.sensor_id: plane for plane in result.frame.planes}
@@ -178,9 +200,11 @@ class AlshmCameraReader:
                 if plane.pixel_format not in self.formats:
                     raise ValueError(f"{name} has unsupported SDK pixel format {plane.pixel_format}")
                 if name in self.decoded_wrists:
-                    frames.extend((name, CAMERA_SPECS[name], frame, received_sec)
-                                  for frame in self._recover_wrist_gap(name, plane, timestamp))
+                    for recovered in self._recover_wrist_gap(name, plane, timestamp):
+                        self._remember(name, recovered, received_sec, "verified_decoded_recovery", None)
+                        frames.append((name, CAMERA_SPECS[name], recovered, received_sec))
                 frame = self._frame_from_plane(plane, timestamp)
+                self._remember(name, frame, received_sec, status, gaps)
                 frames.append((name, CAMERA_SPECS[name], frame, received_sec))
         return frames
 
