@@ -122,6 +122,7 @@ EEF纠错训练需单独核实和标注来源。混合state/action、四元数�
 | `IMAGE_POLL_FPS` | 普通 `120`；DAgger `60` | SHM metadata轮询频率，不是录制帧率。新源时间戳才读入图像 FIFO；提高轮询率不能提高相机实际 FPS，反而会增加CPU开销。 |
 | `SYNC_REFERENCE_CAMERA` | 活跃的 `hand_left`，否则首个活跃相机 | 时间基准。可填 `hand_left`、`hand_right`、`rgbd_head_color`，开深度后也可选活跃的 `rgbd_head_depth`。换基准仍须匹配其他相机，不是忽略它们。 |
 | `MAX_SYNC_DELTA_SEC` | `0.03` 秒 | 非参考相机与参考帧允许的最大时间差，即默认30ms；也参与等待/动作新鲜度判断。关节插值跨度及action保持另有下列独立限制。 |
+| `ALLOW_JPEG_FRAME_FILL` | `0` | 四种模式共用；`1` 允许每条 episode 隔离一个非参考 RGB 相机坏 JPEG。可核实同次原始 JPEG 时优先使用原帧；否则只允许上一行同相机真实图像，早于参考 0–40 ms。参考帧、深度、连续坏帧、无法定位的解码故障仍作废。 |
 | `MAX_IMAGE_AGE_SEC` | `0.15` 秒 | 图像接收后的最大允许年龄，用于判定旧帧和相机停流；不是跨相机同步误差。 |
 | `MAX_STATE_AGE_SEC` | `0.15` 秒 | joint 和可选 EEF state 接收后的新鲜度限制；限制插值端点过旧及状态流停滞。 |
 | `WITH_FORCE` | 0 | 设为 1 录制双侧 HangKai 六维力。需要对应 SDK 3.x 共享内存实时出帧。 |
@@ -141,7 +142,15 @@ S3 的 `alshm` 按顺序读 JPEG。只有发现编号缺口，才尝试从**同�
 四种模式共用默认`JPEG_DECODER=auto`，原启动命令不变。日志输出`JPEG decoder: nvjpeg on cuda:0`才表示已选择GPU；
 `JPEG decoder: opencv (CPU startup fallback)`表示本次使用CPU。录制途中不切换后端，GPU解码失败使当前episode无效并停止录制器。
 要求固定旧解码行为时显式设置`JPEG_DECODER=opencv`；要求GPU必须可用时设置`JPEG_DECODER=nvjpeg`。
-SHM/ALSHM 录制期间发现 JPEG 不完整或解码失败时，整条 episode 作废，不终止录制器、不影响已保存数据。原始 JPEG 在后台尽力留证到与 dataset 同级的 `jpeg_failures/`，最多 8 次、每次最多 8 MiB；诊断盘慢时跳过留证，不等待。常规解码器不保证发现所有可恢复的码流损坏。需要把 libjpeg 警告也当作错误时，在目标机安装编译器及 libjpeg 开发头文件、运行 `python3 scripts/build_strict_jpeg.py`，再用 `JPEG_DECODER=strict_cpu` 启动。
+SHM/ALSHM 录制默认严格：发现 JPEG 不完整或解码失败时，整条 episode 作废，不影响已保存数据。原始 JPEG 在后台尽力留证到与 dataset 同级的 `jpeg_failures/`，最多 8 次、每次最多 8 MiB；诊断盘慢时跳过留证，不等待。常规解码器不保证发现所有可恢复的码流损坏。需要把 libjpeg 警告也当作错误时，在目标机安装编译器及 libjpeg 开发头文件、运行 `python3 scripts/build_strict_jpeg.py`，再用 `JPEG_DECODER=strict_cpu` 启动。
+
+需要容忍单个坏 JPEG 时，在原启动命令前加 `ALLOW_JPEG_FRAME_FILL=1`，例如
+`ALLOW_JPEG_FRAME_FILL=1 COLLECTOR_MODE=vr bash start_lerobot_official_collect.sh pick_bottle`。
+DAgger 在**启动宿主**时同样设置，attach 不能改正在运行的宿主。补帧只影响写入数据的那一路 RGB，不改变控制、动作或接管标签。
+只有原坏包在正常同步窗内、来源和参考都具有可信 epoch 时间时才可补；不跨 episode、不使用未来图像。无需修改 `MAX_SYNC_DELTA_SEC`。
+已保存且确实补过帧的条目有 `dataset/annotations/jpeg_repairs/episode_000000.json`：
+`frame_index` 和 `source_frame_index` 都从 0 开始，`source_minus_anchor_ms` 为真实替代图像时间减参考时间（如 `-33.3`）。
+相同信息写入 `sync_log.jsonl` 的对应 frame 行。原始时钟是 SHM 的 epoch（S3 为发布时间），不是硬件曝光证明。LeRobot 不会自动屏蔽这些帧；清洗时按需排除覆盖该行的训练窗口。
 源流、匹配或存储失败时不会静默跳帧继续生成“有效”数据，而是作废当前episode。
 
 例如，任务允许40ms容差时可显式设置以下参数；这不是所有机器都必须采用的配置：

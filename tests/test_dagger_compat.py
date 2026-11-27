@@ -65,6 +65,11 @@ class CompatibilityTest(unittest.TestCase):
         state = dict(collector_compat=contract, collector_fifo='/tmp/task/.official_recording_control')
         fifo = state['collector_fifo']
         self.assertEqual(check_host(state, fifo=fifo), contract)
+        self.assertEqual(check_host(state, fifo=fifo, jpeg_fill=False), contract)
+        with self.assertRaisesRegex(ValueError, 'ALLOW_JPEG_FRAME_FILL'):
+            check_host(state, fifo=fifo, jpeg_fill=True)
+        contract.update(allow_jpeg_frame_fill=True)
+        self.assertEqual(check_host(state, fifo=fifo, jpeg_fill=True), contract)
         self.assertEqual(check_host(state, fifo=fifo, eef_state=False, eef_action=False), contract)
         for options in ({'fifo': '/tmp/other'}, {'fifo': fifo, 'task_text': 'other'},
                         {'fifo': fifo, 'publish': True}, {'fifo': fifo, 'depth': True},

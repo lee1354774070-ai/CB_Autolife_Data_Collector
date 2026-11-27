@@ -63,6 +63,19 @@ class WristRecoveryTest(unittest.TestCase):
                 self.decoded.close.assert_called_once()
                 reader.logger.info.assert_not_called()
 
+    def test_retry_original_jpeg_requires_the_same_exposure_and_different_payload(self):
+        for source, capture, ms, data, expected in ((5488,5490,0,b'fresh',b'fresh'),
+                (5489,5490,0,b'fresh',None),(5488,5491,0,b'fresh',None),
+                (5488,5490,1,b'fresh',None),(5488,5490,0,b'a',None)):
+            with self.subTest(source=source,capture=capture,ms=ms,data=data):
+                reader=self.make_reader(packet(source,capture,ms,'MJPG',data))
+                bad=reader.read_frames()[0][2]
+                channel=NS(spec=NS(slots=4))
+                reader.jpeg_sources={'hand_right':(channel,0)}
+                retry=reader.original_jpeg('hand_right',bad)
+                self.assertEqual(retry.data if retry else None,expected)
+                self.decoded.close.assert_called_once()
+
     def test_continuous_jpeg_does_not_open_decoded_reader(self):
         reader = self.make_reader(None, next_id=5489, next_capture=5491)
         reader.read_frames()

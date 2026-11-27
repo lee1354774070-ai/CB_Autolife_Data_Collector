@@ -67,6 +67,7 @@ class CollectorDaggerSupervisor(HgDaggerSupervisor):
             command_service=SERVICE, features=FEATURES,
             hardware_publish=os.environ.get('DAGGER_PUBLISH', '0') == '1',
             with_depth=os.environ.get('WITH_DEPTH', '0') == '1',
+            allow_jpeg_frame_fill=os.environ.get('ALLOW_JPEG_FRAME_FILL', '0') == '1',
             with_eef_state=os.environ.get('WITH_EEF_STATE', '0') == '1',
             with_eef_action=os.environ.get('WITH_EEF_ACTION', '0') == '1',
             task_text=os.environ.get('TASK_TEXT', '')))

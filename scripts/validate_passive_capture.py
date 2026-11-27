@@ -43,6 +43,7 @@ def main():
     parser.add_argument('--with-tactile', action='store_true')
     parser.add_argument('--with-eef-state', action='store_true')
     parser.add_argument('--with-eef-action', action='store_true')
+    parser.add_argument('--allow-jpeg-frame-fill', action='store_true')
     parser.add_argument('--save-validation', action='store_true',
                         help='also exercise dataset finalization in the fresh validation folder')
     parser.add_argument('--tactile-event-threshold-n', type=float)
@@ -76,7 +77,8 @@ def main():
         '--max-frame-interval-error-ratio', '.45', '--image-writer-threads', '4',
         '--image-writer-max-pending', '64', '--image-writer-max-mb', '256',
         '--max-episode-temp-gb', '8', '--episode-event-file', str(base / 'last_event.json')]
-    for flag, enabled in (('--with-depth', not opts.rgb_only), ('--with-force', opts.with_force),
+    for flag, enabled in (('--allow-jpeg-frame-fill', opts.allow_jpeg_frame_fill),
+                          ('--with-depth', not opts.rgb_only), ('--with-force', opts.with_force),
                           ('--with-tactile', opts.with_tactile), ('--with-eef-state', opts.with_eef_state),
                           ('--with-eef-action', opts.with_eef_action)):
         if enabled:
@@ -147,6 +149,8 @@ def main():
                      'invalid': node.episode_invalid,
                      'reason': getattr(node, 'episode_invalid_reason', None)}
             result['trials'].append(trial)
+            if node.jpeg_fill is not None:
+                trial['jpeg_frame_fill'] = node.jpeg_fill.record
             trial['last_gc_pause'] = dict(getattr(node, '_recent_gc_pause', {}))
             print(json.dumps(trial), flush=True)
             if opts.save_validation and not trial['invalid'] and trial['frames'] and not yielding.is_set():

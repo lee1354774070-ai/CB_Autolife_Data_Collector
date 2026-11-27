@@ -39,6 +39,52 @@ def decode_camera_jpegs(copied, depth_cameras, decoder):
     return {id(f): image for (_, f), image in zip(batch, images, strict=True)}
 
 
+def is_bad_jpeg_error(exc):
+    # Never classify allocation, device, dimension or generic batch failures
+    # as a bad exposure. Match only errors produced by our decoders.
+    msg = str(exc).split('\n', 1)[0]
+    return (isinstance(exc, ValueError) and (
+                msg.endswith(': missing JPEG SOI/EOI') or msg == 'OpenCV could not decode the MJPEG frame'
+                or msg.startswith(('Strict JPEG decode failed: Corrupt JPEG data:',
+                                   'Strict JPEG decode failed: Premature end of JPEG',
+                                   'Strict JPEG decode failed: Bogus Huffman table')))
+            or isinstance(exc, RuntimeError) and bool(re.fullmatch(
+                r'(?:Error while decoding JPEG images: )?Failed to decode jpeg stream: 3', msg)))
+
+
+def isolate_bad_jpeg(copied, depth, decoder, failure, eligible):
+    """Exceptional path only: isolate ONE bad payload, verifying the same backend is healthy."""
+    if not is_bad_jpeg_error(failure):
+        return None
+    decoded, bad = {}, None
+    for row in copied:
+        name, _, frame, _ = row
+        if name in depth or frame.pixel_format != PIXEL_FORMAT_MJPEG:
+            continue
+        try:
+            decoded.update(decode_camera_jpegs([row], depth, decoder))
+        except Exception as exc:
+            if not is_bad_jpeg_error(exc) or bad is not None or not eligible(name, frame):
+                return None
+            bad = frame
+    if bad is None:
+        return None  # A transient batch failure is not evidence of a corrupt input.
+    if not decoded:
+        # Single-JPEG polls are common. Probe only on the fault path. These
+        # pixels are never camera observations and never enter a FIFO.
+        try:
+            ok, probe = cv2.imencode('.jpg', np.full((32, 32, 3), 120, np.uint8))
+            if not ok:
+                return None
+            check = (decoder.decode([(probe.tobytes(), 32, 32)])[0] if decoder is not None
+                     else cv2.imdecode(probe, cv2.IMREAD_COLOR))
+            if check is None or check.shape != (32, 32, 3) or not np.all(check == 120):
+                return None
+        except Exception:
+            return None
+    return decoded, bad
+
+
 class StrictCpuJpegDecoder:
     """Decode immutable camera bytes; every corrupt-data warning is fatal."""
     backend = 'strict_cpu'

@@ -324,6 +324,10 @@ def encode_job(root, job, lock_fd):
     with accelerated_rgb_encoding(ds, encoder) as encoding_receipt:
         ds.save_episode(parallel_encoding=encoder is None)
     ds.finalize()
+    repair = spec['receipt'].get('jpeg_frame_fill')
+    if repair is not None:
+        from jpeg_frame_fill import write_fill_manifest
+        write_fill_manifest(path, expected, n, repair)
     if encoding_receipt is not None:
         encoding_receipt.update(episode_index=expected, frames=n, fps=info['fps'])
         p = path / 'annotations/video_encoding' / f'episode_{expected:06d}.json'

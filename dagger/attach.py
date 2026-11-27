@@ -35,6 +35,9 @@ def main():
     if publish not in ('0', '1'):
         parser.error('DAGGER_PUBLISH must be 0 or 1')
     depth = os.environ.get('WITH_DEPTH')
+    fill = os.environ.get('ALLOW_JPEG_FRAME_FILL')
+    if fill not in (None, '0', '1'):
+        parser.error('ALLOW_JPEG_FRAME_FILL must be 0 or 1')
     if depth not in (None, '0', '1'):
         parser.error('WITH_DEPTH must be 0 or 1')
     eef = {}
@@ -79,6 +82,7 @@ def main():
                 raise RuntimeError('Expected exactly one authority publisher; attachment refused')
             return check_host(latest, fifo=fifo, task_text=expected_text,
                               publish=publish == '1', depth=None if depth is None else depth == '1',
+                              jpeg_fill=None if fill is None else fill == '1',
                               domain=robot.domain, robot_id=robot.robot_id, robot_profile=robot.model, **eef)
         identity = host()['instance_id']
         if not client.wait_for_service(timeout_sec=2):

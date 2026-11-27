@@ -133,6 +133,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--jpeg-decoder', choices=('auto', 'nvjpeg', 'opencv', 'strict_cpu'), default='auto',
                         help='JPEG decoder: auto prefers nvJPEG, with startup fallback to OpenCV; nvjpeg requires GPU, opencv forces CPU, strict_cpu rejects libjpeg corruption warnings (build scripts/build_strict_jpeg.py first). Raw RGB and depth are unchanged.')
+    parser.add_argument('--allow-jpeg-frame-fill', action='store_true',
+                        help='Allow one isolated corrupt non-reference JPEG per episode (all modes, including DAgger). '
+                             'Hold the preceding written image only if its original epoch is 0..40 ms before the '
+                             'reference; record the row and signed delta in annotations/jpeg_repairs. Default: strict.')
     parser.add_argument('--jpeg-device', default='cuda:0',
                         help='CUDA device for nvJPEG, e.g. cuda:0. Requires compatible CUDA torch/torchvision and CUDA >= 11.6; does not select the video encoder.')
     parser.add_argument(
@@ -349,6 +353,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error('--jpeg-device must be cuda or cuda:<index>')
     if args.image_source == 'ros' and args.jpeg_decoder in ('nvjpeg', 'strict_cpu'):
         parser.error(f'--jpeg-decoder {args.jpeg_decoder} requires SHM camera input; ROS Image is already decoded upstream')
+    if args.image_source == 'ros' and args.allow_jpeg_frame_fill:
+        parser.error('--allow-jpeg-frame-fill requires SHM or ALSHM JPEG input, not already-decoded ROS images')
     if args.with_eef_action and args.fallback_action_to_state:
         parser.error("EEF targets require genuine joint actions; disable --fallback-action-to-state")
     if args.streaming_encoding or args.batch_encoding_size != 1:

@@ -84,7 +84,9 @@ from subtask_annotations import (
     SUBTASK_FEATURE, SubtaskAnnotations, check_pending_annotations, prepare_annotation,
 )
 from shm_camera import PIXEL_FORMAT_MJPEG, ShmCameraReader, frame_to_hwc, read_shm_frame, read_shm_metadata, shm_timestamp_sec
-from jpeg_decoding import JpegFailureDiagnostics, decode_camera_jpegs, select_jpeg_decoder
+from jpeg_decoding import JpegFailureDiagnostics, decode_camera_jpegs, is_bad_jpeg_error, isolate_bad_jpeg, select_jpeg_decoder
+from jpeg_frame_fill import JpegFrameFill, write_fill_manifest
+from shm_camera import EPOCH_NS_MAX, EPOCH_NS_MIN
 from time_sync import (
     camera_sample_for_adjacent_frames,
     frame_interval_error_ratio,
@@ -101,12 +103,15 @@ from video_encoding import accelerated_rgb_encoding, select_encoder, validate_re
 
 @dataclass
 class ImageSample:
-    image_hwc: np.ndarray
+    image_hwc: np.ndarray | None
     stamp_sec: float
     received_sec: float
     width: int
     height: int
     is_depth_map: bool
+    source_ns: int | None = None
+    native_size: tuple[int, int] | None = None
+    bad_jpeg_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -407,6 +412,7 @@ class OfficialLeRobotRecorder(Node):
         # that state-ready deadline or place CPU warmup frames in a GPU session.
         self.jpeg_decoder = None
         self.jpeg_failures = JpegFailureDiagnostics(args.output_dir)
+        self.jpeg_fill = JpegFrameFill() if args.allow_jpeg_frame_fill else None
         self.image_decoding = {
             'image_source': args.image_source, 'requested_backend': args.jpeg_decoder,
             'backend': 'upstream_ros' if args.image_source == 'ros' else 'pending',
@@ -476,19 +482,22 @@ class OfficialLeRobotRecorder(Node):
         self,
         *,
         camera_name: str,
-        image: np.ndarray,
+        image: np.ndarray | None,
         stamp_sec: float,
         received_sec: float,
         width: int,
         height: int,
         is_depth_map: bool,
+        source_ns: int | None = None,
+        bad_jpeg_id: int | None = None,
     ) -> None:
         """Store one complete image and detect bounded-FIFO overwrites."""
 
         if self.dataset is not None and camera_name not in self.active_cameras:
             return  # Late cameras cannot change the saved dataset schema.
 
-        if getattr(self.args, "standard_camera_resolution", False):
+        native_size = (width, height) if source_ns is not None else None
+        if bad_jpeg_id is None and getattr(self.args, "standard_camera_resolution", False):
             try:
                 image = standard_camera_image(image, width, height, is_depth_map)
             except ValueError as exc:
@@ -505,6 +514,7 @@ class OfficialLeRobotRecorder(Node):
             width=width,
             height=height,
             is_depth_map=is_depth_map,
+            source_ns=source_ns, native_size=native_size, bad_jpeg_id=bad_jpeg_id,
         )
         buffer = self.image_buffers[camera_name]
         # Before the operator starts an episode, a full FIFO is expected: it
@@ -528,7 +538,8 @@ class OfficialLeRobotRecorder(Node):
                     received_sec,
                     capacity=buffer.maxlen,
                 )
-        self.latest_images[camera_name] = sample
+        if bad_jpeg_id is None:  # Only genuine images may seed a future episode's warmup.
+            self.latest_images[camera_name] = sample
         buffer.append(sample)
 
     def start_image_capture(self) -> None:
@@ -592,6 +603,8 @@ class OfficialLeRobotRecorder(Node):
 
         # Decode only the JPEGs already present in this poll. Raw color/depth
         # and all original timestamps keep their existing paths and ordering.
+        bad = None
+        event_ns = None
         try:
             jpeg_images = decode_camera_jpegs(copied_frames, self.args.depth_cameras, self.jpeg_decoder)
         except Exception as exc:
@@ -602,15 +615,46 @@ class OfficialLeRobotRecorder(Node):
                 return
             self._last_jpeg_failure_log_sec = now
             event_ns = time.time_ns()
-            if self.is_recording:
-                self._invalidate_episode('jpeg_decode_failed', time.time(), error=str(exc), diagnostic_id=event_ns)
-            self.get_logger().error(f'JPEG decode failed; batch rejected: {exc} (diagnostic {event_ns})')
+            isolated = None
+            fill = self.jpeg_fill
+            if self.is_recording and fill is not None and fill.fault_id is None and fill.previous:
+                isolated = isolate_bad_jpeg(copied_frames, self.args.depth_cameras, self.jpeg_decoder, exc,
+                    lambda name, frame: name in fill.previous and name != self.sync_reference_camera
+                    and EPOCH_NS_MIN <= frame.timestamp_ns <= EPOCH_NS_MAX)
+            if isolated is None:
+                if self.is_recording:
+                    self._invalidate_episode('jpeg_decode_failed', time.time(), error=str(exc), diagnostic_id=event_ns)
+                self.jpeg_failures.submit(copied_frames, str(exc), event_ns)
+                self.get_logger().error(f'JPEG decode failed; batch rejected: {exc} (diagnostic {event_ns})')
+                return
+            jpeg_images, bad = isolated
             self.jpeg_failures.submit(copied_frames, str(exc), event_ns)
-            return
+            fill.fault_id = event_ns
+            if self.alshm_reader is not None:
+                name, spec, _, received = next(row for row in copied_frames if row[2] is bad)
+                original = self.alshm_reader.original_jpeg(name, bad)
+                if original is not None:
+                    try:
+                        verified = decode_camera_jpegs([(name, spec, original, received)],
+                                                       self.args.depth_cameras, self.jpeg_decoder)
+                    except Exception as retry_error:
+                        # An unclassified backend fault must not become a hold.
+                        if not is_bad_jpeg_error(retry_error):
+                            self._invalidate_episode('jpeg_decode_failed', time.time(), error=str(retry_error),
+                                                     diagnostic_id=event_ns)
+                            return
+                    else:
+                        jpeg_images[id(bad)] = verified[id(original)]
+                        self._log_sync(dict(event='jpeg_original_recovered', camera=name,
+                            source_stamp_ns=bad.timestamp_ns, diagnostic_id=event_ns, wall_time=time.time()))
+                        bad = None
+            if bad is not None:
+                self._log_sync(dict(event='jpeg_fault_isolated', episode_index=self.active_episode_index,
+                                    diagnostic_id=event_ns, bad_stamp_ns=bad.timestamp_ns, wall_time=time.time()))
         for camera_name, spec, frame, received_sec in copied_frames:
             try:
                 image = jpeg_images.get(id(frame))
-                if image is None:
+                if image is None and frame is not bad:
                     image = frame_to_hwc(frame, camera_name in self.args.depth_cameras, rgb=True)
             except ValueError as exc:
                 self.get_logger().warn(f"drop {camera_name}: {exc}")
@@ -623,6 +667,8 @@ class OfficialLeRobotRecorder(Node):
                 width=frame.width,
                 height=frame.height,
                 is_depth_map=camera_name in self.args.depth_cameras,
+                **(dict(source_ns=(frame.timestamp_ns if EPOCH_NS_MIN <= frame.timestamp_ns <= EPOCH_NS_MAX else None),
+                        bad_jpeg_id=event_ns if frame is bad else None) if self.jpeg_fill is not None else {}),
             )
             self.last_shm_timestamps[spec.meta_path] = frame.timestamp_ns
 
@@ -1752,6 +1798,7 @@ class OfficialLeRobotRecorder(Node):
                 None,
             )
         matched_images: dict[str, ImageSample] = {}
+        fill_record = None
         for camera_name in self.active_cameras:
             if camera_name == reference_name:
                 image_match = reference, 0.0
@@ -1787,12 +1834,26 @@ class OfficialLeRobotRecorder(Node):
                     receive_age_ms=image_age * 1000.0,
                 )
                 return
+            # Consume the damaged publication in FIFO order, but audit and
+            # write the actual source pixels/time. No telemetry or labels move.
+            matched_images[camera_name] = image_sample
+            if image_sample.bad_jpeg_id is not None:
+                try:
+                    image_sample, fill_record = self.jpeg_fill.resolve(
+                        camera_name, reference_name, reference, image_sample, self.current_episode_frames,
+                        self.started_sec, now, self.args.max_image_age_sec)
+                except ValueError as exc:
+                    self._invalidate_episode('jpeg_fill_rejected', now, camera=camera_name,
+                        frame_index=self.current_episode_frames, detail=str(exc), diagnostic_id=image_sample.bad_jpeg_id)
+                    return
+                image_age = now - image_sample.received_sec
             frame[f"observation.images.{camera_name}"] = image_sample.image_hwc
             if camera_name in self.channel_first_cameras:
                 frame[f"observation.images.{camera_name}"] = np.transpose(image_sample.image_hwc, (2, 0, 1))
-            sync_deltas_ms[f"image:{camera_name}"] = (image_sample.stamp_sec - anchor_sec) * 1000.0
+            sync_deltas_ms[f"image:{camera_name}"] = (
+                fill_record['source_minus_anchor_ms'] if matched_images[camera_name].bad_jpeg_id is not None
+                else (image_sample.stamp_sec - anchor_sec) * 1000.0)
             receive_ages_ms[f"image:{camera_name}"] = image_age * 1000.0
-            matched_images[camera_name] = image_sample
 
         action_result = self._build_action(anchor_sec, interpolated_state, now)
         if action_result is None:
@@ -1830,6 +1891,14 @@ class OfficialLeRobotRecorder(Node):
             frame.update({key: np.asarray(value, dtype=np.int64).reshape(-1) for key, value in labels.items()})
         self.storage_budget.admit(frame)
         self.dataset.add_frame(frame)
+        if self.jpeg_fill is not None:
+            for name, sample in matched_images.items():
+                if name != reference_name and not sample.is_depth_map and sample.bad_jpeg_id is None:
+                    self.jpeg_fill.previous[name] = (self.current_episode_frames, sample)
+            if fill_record is not None:
+                self.jpeg_fill.record = fill_record
+                self.get_logger().warn(f"JPEG frame fill: {fill_record['camera']} at row "
+                    f"{fill_record['frame_index']}, source minus reference {fill_record['source_minus_anchor_ms']:+.3f} ms")
         if dagger is not None:
             dagger.expert_frames += int(any(labels["dagger.action_train_mask"]))
             if (self.current_episode_frames % 15 == 0 and
@@ -1863,6 +1932,7 @@ class OfficialLeRobotRecorder(Node):
             "state_interpolation_alpha": interpolation_alpha,
             "sync_deltas_ms": sync_deltas_ms,
             "receive_ages_ms": receive_ages_ms,
+            **({'jpeg_frame_fill': fill_record} if fill_record is not None else {}),
         })
         if now - self.last_progress >= 5.0:
             elapsed = now - self.last_progress
@@ -1953,6 +2023,8 @@ class OfficialLeRobotRecorder(Node):
 
         self.current_episode_frames = 0
         self.is_recording = False
+        if self.jpeg_fill is not None:
+            self.jpeg_fill.reset()
         self._pending_sdk_head = None
         self._last_catchup_anchor = None
         self._catchup_attempts = 0
@@ -2190,6 +2262,8 @@ class OfficialLeRobotRecorder(Node):
             stage_started = time.perf_counter()
             self.dataset.finalize()
             save_stages["finalize"] = time.perf_counter() - stage_started
+            if self.jpeg_fill is not None:
+                write_fill_manifest(self.episode_store.work, episode_index, episode_frames, self.jpeg_fill.record)
             if annotation_paths is not None:
                 os.replace(*annotation_paths)
             self._flush_sync_log()
@@ -2282,6 +2356,8 @@ class OfficialLeRobotRecorder(Node):
                            reserved_bytes=self.storage_budget.bytes,
                            expert_frames=self.dagger.expert_frames if self.dagger else 0,
                            subtasks=progress, task_outcome=outcome, reason=reason)
+            if self.jpeg_fill is not None and self.jpeg_fill.record is not None:
+                receipt['jpeg_frame_fill'] = self.jpeg_fill.record
             self._flush_sync_log()
             background.submit(self.dataset, index, receipt, annotation, outcome)
         except Exception as exc:

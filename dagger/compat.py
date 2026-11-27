@@ -17,7 +17,7 @@ COMMANDS = {'start', 'finish', 'fail', 'discard', 'reset', 'seal'}
 FEATURES = ['immediate_takeover', 'epoch_fencing', 'single_controller']
 
 
-def check_host(state, *, fifo, task_text=None, publish=False, depth=None, domain='0',
+def check_host(state, *, fifo, task_text=None, publish=False, depth=None, jpeg_fill=None, domain='0',
                robot_id='300', robot_profile='s2_v2_2', eef_state=None, eef_action=None):
     host = state.get('collector_compat', {})
     if (not isinstance(host, dict) or host.get('version') != VERSION
@@ -35,6 +35,8 @@ def check_host(state, *, fifo, task_text=None, publish=False, depth=None, domain
         raise ValueError('TASK_TEXT differs from the running host')
     if depth is not None and host.get('with_depth') != depth:
         raise ValueError('WITH_DEPTH differs from the running host')
+    if jpeg_fill is not None and host.get('allow_jpeg_frame_fill', False) != jpeg_fill:
+        raise ValueError('ALLOW_JPEG_FRAME_FILL differs from the running host; attach cannot change it')
     for key, requested in (('with_eef_state', eef_state), ('with_eef_action', eef_action)):
         if requested is not None and host.get(key, False) != requested:
             raise ValueError(f'{key.upper()} differs from the running host')

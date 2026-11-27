@@ -37,7 +37,7 @@ WITH_EEF_ACTION="${WITH_EEF_ACTION:-0}"
 WITH_FORCE="${WITH_FORCE:-0}"
 WITH_TACTILE="${WITH_TACTILE:-0}"
 for parameter in WITH_HEAD WITH_WAIST WITH_UPPER_WAIST WITH_EEF_STATE WITH_EEF_ACTION WITH_FORCE WITH_TACTILE \
-    BACKGROUND_SAVE WITH_DEPTH CAMERA_ONLY FALLBACK_ACTION_TO_STATE STREAMING_ENCODING VR_SPEECH VR_DEBUG_INPUT DEPTH_USE_LOG START_HAND_PRODUCER; do
+    BACKGROUND_SAVE WITH_DEPTH CAMERA_ONLY FALLBACK_ACTION_TO_STATE STREAMING_ENCODING VR_SPEECH VR_DEBUG_INPUT DEPTH_USE_LOG START_HAND_PRODUCER ALLOW_JPEG_FRAME_FILL; do
     if [[ -v "${parameter}" && ! "${!parameter}" =~ ^[01]$ ]]; then
         echo "ERROR: ${parameter} must be 0 or 1." >&2
         exit 2
@@ -409,6 +409,10 @@ RECORDER_ARGS=(
     "${RECORDER_FEATURE_ARGS[@]}"
 )
 RECORDER_PREFIX=()
+if [ "${ALLOW_JPEG_FRAME_FILL:-0}" = "1" ]; then
+    RECORDER_ARGS+=(--allow-jpeg-frame-fill)
+    echo "  bad peer JPEG     : one previous-frame hold per episode, <=40 ms; annotated"
+fi
 if [ "${_COLLECTOR_DAGGER_RECORDING:-0}" = "1" ]; then
     RECORDER_PREFIX=(bash "${SCRIPT_DIR}/dagger/run_recorder_isolated.sh")
     RECORDER_ARGS+=(--image-writer-threads "${IMAGE_WRITER_THREADS:-2}" --dagger --action-arm-topic /hg_dagger/collector/arm_action

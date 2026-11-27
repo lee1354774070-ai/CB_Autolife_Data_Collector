@@ -77,7 +77,14 @@ Recheck image quality under different lighting. Do not copy another robot's devi
 
 JPEG_DECODER=auto prefers nvJPEG, falling back to OpenCV only during initialization.
 nvjpeg is strict; opencv forces CPU. GPU outputs are owned CPU RGB HWC arrays. Raw depth bypasses JPEG.
-Runtime GPU failure invalidates the active episode and stops recording; it never silently changes backend.
+Runtime GPU failure invalidates the active episode; the recorder never silently changes backend.
+With `ALLOW_JPEG_FRAME_FILL=1`, a data-specific error can instead be isolated to one non-reference
+RGB JPEG per episode. The configured decoder must still pass on good data. A verified original copy
+is preferred; otherwise only the immediately preceding written row from that camera can be held.
+Its genuine timestamp must be 0–40 ms before the reference, and the bad publication must itself match the
+normal window. Reference frames, depth, actions and DAgger masks are never filled. On commit,
+`annotations/jpeg_repairs/episode_NNNNNN.json` records row, source row, camera, original timestamps
+and signed source-minus-anchor milliseconds. No repair means no sidecar; a discard publishes nothing.
 
 Image FIFO defaults to 16 per camera; signal history defaults to 64. Consume reference frames in order,
 match nearest peer images, interpolate bounded state brackets and hold only causal action targets.

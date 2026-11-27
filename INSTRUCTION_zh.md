@@ -78,7 +78,10 @@ SDK gap 说明读取端错过了发布，不等于相机没曝光；结合 `last
 
 JPEG_DECODER=auto优先nvJPEG，启动失败才回退OpenCV；nvjpeg严格要求GPU，opencv强制CPU。
 GPU输出归一为独立的CPU RGB HWC数组；原始深度不走JPEG。
-运行中GPU错误使本条invalid并停止录制器，不静默换后端、不复用旧图像。
+运行中 GPU 故障会使当前条 invalid，不静默换后端。
+默认不补 JPEG；仅显式 `ALLOW_JPEG_FRAME_FILL=1` 时，对已定位的单个非参考 JPEG 数据错误允许有标记的上一行图像复用。
+每条最多一次，不改正常同步窗、动作或 DAgger 专家标注。位置及实际时间差随 episode 提交至
+`annotations/jpeg_repairs/episode_NNNNNN.json`。普通解码器/设备故障不作容错处理。
 
 图像FIFO默认每路16帧，信号历史默认64条。按参考相机FIFO取帧，其他图像最近时间匹配；
 state使用两侧有效样本插值，action只允许过去的因果目标。

@@ -33,6 +33,7 @@ class AlshmCameraReader:
         self.logger = logger
         self.open_camera_channel = open_camera_channel
         self.decoded_wrists = {}
+        self.jpeg_sources = {}
         self.last_wrists = {}
         self.shm_error = ShmError
         self.publisher_lost = (ReadStatus.CLOSED, ReadStatus.OWNER_LOST)
@@ -59,6 +60,7 @@ class AlshmCameraReader:
                     self.readers.append((channel.spec.name, open_camera_channel(channel, start="latest"), sensors))
                     found.update(sensors.values())
                     if channel_name.endswith("_jpeg"):
+                        self.jpeg_sources.update({name: (channel, sensor) for sensor, name in sensors.items()})
                         decoded = channels.get(channel_name.removesuffix("_jpeg") + "_decoded")
                         owner = getattr(channel, "module_name", None)
                         if owner and getattr(decoded, "module_name", None) == owner:
@@ -162,6 +164,35 @@ class AlshmCameraReader:
                 f"from the SDK decoded stream (capture {previous_capture + 1}..{capture_id - 1})"
             )
         return ordered
+
+    def original_jpeg(self, name, bad):
+        """Try an independently copied original packet; never trust concealed BGR pixels for a bad JPEG."""
+        entry = self.jpeg_sources.get(name)
+        if not entry or not all(isinstance(v, Integral) and v >= 0 for v in (bad.source_frame_id, bad.capture_id)):
+            return None
+        channel, sensor = entry
+        try:
+            # Use a separate bounded cursor; never advance or rewind normal acquisition.
+            reader = self.open_camera_channel(channel, start="oldest")
+            try:
+                for _ in range(min(8, channel.spec.slots)):
+                    result = reader.read(mode="sequential", timeout=0)
+                    if result.frame is None or result.status in self.publisher_lost:
+                        break
+                    for p in result.frame.planes:
+                        if (p.sensor_id != sensor or getattr(p, 'source_frame_id', None) != bad.source_frame_id
+                                or getattr(p, 'capture_id', None) != bad.capture_id
+                                or (result.frame.meta.publish_epoch_ns or p.publish_epoch_ns) != bad.timestamp_ns
+                                or (p.width, p.height) != (bad.width, bad.height)
+                                or self.formats.get(p.pixel_format, (None,))[0] != PIXEL_FORMAT_MJPEG):
+                            continue
+                        copy = self._frame_from_plane(p, bad.timestamp_ns)
+                        return copy if copy.data != bad.data else None
+            finally:
+                reader.close()
+        except (OSError, ValueError, AttributeError, TypeError, BufferError, self.shm_error):
+            pass  # Optional independent copy; normal admission rules still apply.
+        return None
 
     def read_frames(self):
         frames = []
