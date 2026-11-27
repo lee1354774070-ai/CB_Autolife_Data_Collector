@@ -409,6 +409,13 @@ class RecorderControlsTest(unittest.TestCase):
         self.assertTrue(namespace['start_episode'](node, 'test'))
         self.assertEqual(node.storage_budget.started, 123)
 
+    def test_sdk_ring_cannot_supply_a_reference_published_before_start(self):
+        node = self.recorder()
+        node.alshm_reader = object()
+        self.assertTrue(namespace['start_episode'](node, 'test'))
+        self.assertEqual(node.last_reference_stamp_sec, node.started_sec)
+        self.assertFalse(node.image_buffers['left'])
+
     def test_invalidated_attempt_closes_sensor_window_even_without_an_accepted_frame(self):
         from tactile_limit import TactileEvents, Touch
         node = self.recorder()

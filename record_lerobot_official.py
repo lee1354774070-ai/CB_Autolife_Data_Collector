@@ -1205,6 +1205,12 @@ class OfficialLeRobotRecorder(Node):
             write_json_atomic(Path(self.args.status_file).with_name('.official_background_saves.json'),
                               dict(pending=0, completed=[], error=None))
         self._log_sync({'event': 'image_decoder_selected', 'wall_time': time.time(), **self.image_decoding})
+        if self.alshm_reader is not None:
+            # The first full collection after importing torch/LeRobot can stop
+            # all Python threads longer than the native four-slot camera ring.
+            # Pay that cold-start cost before reporting ready, not on the first
+            # operator command. Keep ordinary GC and all freshness checks on.
+            gc.collect(2)
         self.started_sec = time.time()
         self.create_timer(1.0 / float(self.args.fps), self._record_tick)
         self.get_logger().info(f"active cameras: {', '.join(self.active_cameras)}")
@@ -2047,6 +2053,10 @@ class OfficialLeRobotRecorder(Node):
         # Start a fresh reporting window so time spent paused between episodes
         # does not artificially lower the displayed effective FPS.
         self.started_sec = time.time()
+        if self.alshm_reader is not None:
+            # SDK publication times use the host epoch. The native ring may
+            # still contain pre-start frames that our Python FIFO never saw.
+            self.last_reference_stamp_sec = max(reference_baseline or self.started_sec, self.started_sec)
         if self.tactile_events is not None:
             self.tactile_events.begin(episode_index, self.started_sec)
         if getattr(self, "dagger", None) is not None:
