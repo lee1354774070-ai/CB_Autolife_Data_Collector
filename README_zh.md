@@ -1,6 +1,14 @@
 # 云蝶 AutoLife 数据采集器
 
-中文使用说明已统一到 [README.md](README.md)，避免多个入口文档内容不一致。
+| 你要做什么 | 中文 | English |
+|---|---|---|
+| 在新电脑、新机器人、新网络上部署并完成首次验收 | [部署教程](docs/NEW_ROBOT_DEPLOYMENT_zh.md) | [Deployment and acceptance](docs/NEW_ROBOT_DEPLOYMENT.md) |
+| 配置常用参数、选择模式、采集和续录 | [使用教程](docs/COLLECTOR_USAGE_zh.md) | [Operator guide](docs/COLLECTOR_USAGE.md) |
+| 查全部参数的作用、默认值与入口区别 | [参数手册](docs/PARAMETER_REFERENCE_zh.md) | [Parameter reference](docs/PARAMETER_REFERENCE.md) |
+
+**从电脑部署：** [新机从零安装](docs/NEW_ROBOT_DEPLOYMENT_zh.md#new-robot) · [老机升级](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot) · [换电脑或网络，仅恢复 SSH](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-access) · [安装后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md#after-install)。新电脑无需预先知道公钥；需交给管理员时运行 `python3 scripts/deploy_collector.py --prepare-key`。
+
+具体现场配置示例和数据格式背景仍可从 [README.md](README.md) 查阅。
 
 **常规数采使用 `ACTION_MODE=status_target`，DAgger 使用 `joint`。**
 旧 `ACTION_MODE=eef` 已删除；`WITH_EEF_STATE` / `WITH_EEF_ACTION` 及离线EEF转换继续保留。

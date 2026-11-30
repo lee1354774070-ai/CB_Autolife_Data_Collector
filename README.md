@@ -1,5 +1,13 @@
 # 云蝶 AutoLife 数据采集器
 
+| 从哪里开始 / Start here | 中文 | English |
+|---|---|---|
+| 新电脑、新网络或新机器人：安装、SSH、首次静止录制与验收 | [部署教程](docs/NEW_ROBOT_DEPLOYMENT_zh.md) | [Deployment and acceptance](docs/NEW_ROBOT_DEPLOYMENT.md) |
+| 已部署：常用配置、四种模式、按键、保存和续录 | [使用教程](docs/COLLECTOR_USAGE_zh.md) | [Operator guide](docs/COLLECTOR_USAGE.md) |
+| 查某个开关、默认值或底层 CLI | [完整参数手册](docs/PARAMETER_REFERENCE_zh.md) | [Parameter reference](docs/PARAMETER_REFERENCE.md) |
+
+**电脑端部署向导：** [新机器人安装](docs/NEW_ROBOT_DEPLOYMENT_zh.md#new-robot) · [老机器人升级](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot) · [换电脑或网络，只恢复 SSH](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-access) · [安装后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md#after-install) · [English](docs/NEW_ROBOT_DEPLOYMENT.md#wizard)。在独立仓库运行 `python3 scripts/deploy_collector.py` 也可交互选择。新电脑无需预先建密钥；若管理员要求提前登记公钥，用 `python3 scripts/deploy_collector.py --prepare-key`。
+
 > **S2 / S3 共用 `main` 和同一套采集实现**，新S3数据集设置 `ROBOT_TYPE=autolife_s3`。
 > 无需S3专用推理预览或模型转换工具；EEF采集与转换继续保留。DAgger需另行核对机器人型号、控制接口并完成现场验收。
 
