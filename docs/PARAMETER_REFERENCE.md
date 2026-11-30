@@ -188,12 +188,15 @@ The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses i
 
 | Wizard option | Default or prompt | Meaning |
 |---|---|---|
-| `--mode` | ask; `install` | `install` for a new robot; `upgrade` for a clean existing checkout; `connect` restores SSH only when the workstation, IP or network changes. |
-| `--robot-id`, `--host` | ask | Physical numeric ID and a directly reachable IP/DNS, not an SSH config alias. |
-| `--user`, `--port` | ask; `ubuntu`, `22` | Non-root Linux account and SSH port. The login password is entered only in OpenSSH's terminal prompt. |
-| `--identity` | `~/.ssh/id_ed25519` | Workstation private-key path. Only the public key can be sent. |
-| `--conda` | detect on robot | Override the **robot-side** absolute Conda executable path. |
-| `--dry-run` | off | Preview local source/target only; does not contact the robot or validate its environment. |
+| `--mode` | detect | New robot: install. Existing checkout: choose `connect` (default; access only) or `upgrade` (clean fast-forward). |
+| `--host` | ask for address | Reachable IP/DNS, optionally `[user@]host[:port]`; bracket IPv6 when specifying a port. |
+| `--robot-id` | hostname suffix; ask if absent | Optional physical ID to cross-check against the target. |
+| `--user`, `--port` | `ubuntu`, `22` | Optional non-root login and SSH port. Only OpenSSH prompts for the login password. |
+| `--identity` | `~/.ssh/id_ed25519` | Local private key path; create if missing after approval; only the public half is enrolled. |
+| `--conda` | detect | Override the robot's Conda **executable** path. |
+| `--advanced` | off | Review or override technical settings and storage; also available via `edit` at final confirmation. |
+| `--shell` | off | After verification, enter the robot shell in the same terminal; `exit` returns. |
+| `--dry-run` | off | Show offline workflow; no SSH, writes or remote validation. |
 | `--prepare-key` | off | Create a missing workstation key or display the existing public half and fingerprint, entirely offline. May use `--identity`, not `--dry-run`. |
 | `-h`, `--help` | off | Show workstation wizard usage and exit. |
 

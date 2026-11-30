@@ -188,12 +188,15 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 
 | 向导选项 | 默认或提示 | 功能 |
 |---|---|---|
-| `--mode` | 询问；默认 `install` | `install` 首次部署；`upgrade` 升级现有干净仓库；`connect` 仅核验/配置 SSH，换电脑、IP 或网络时不升级已部署的 Collector。 |
-| `--robot-id`、`--host` | 询问 | 机身数字编号与可直达的 IP/DNS；不是 SSH 配置别名。 |
-| `--user`、`--port` | 询问；`ubuntu`、`22` | 非 root 登录用户和 SSH 端口；登录密码仅在 OpenSSH 终端提示中输入。 |
-| `--identity` | `~/.ssh/id_ed25519` | 电脑上的私钥路径，只可能传输公钥。 |
-| `--conda` | 机器人上探测 | 覆盖**机器人端**的 Conda 可执行文件绝对路径。 |
-| `--dry-run` | 关 | 只预览本地提交和目标，不连机器人、不验证远端环境。 |
+| `--mode` | 自动 | 新机选 `install`；发现现有安装询问 `connect`（默认，不动 Collector）或 `upgrade`（干净快进升级）。 |
+| `--host` | 询问地址 | 机器人的 IP/DNS，可合写 `[user@]host[:port]`，IPv6 指定端口须加方括号。 |
+| `--robot-id` | 从主机名后缀核对，缺失才问 | 可显式指定机身编号用来交叉核实。 |
+| `--user`、`--port` | `ubuntu`、`22` | 可选非 root 帐号和 SSH 端口；密码仅由 OpenSSH 提示。 |
+| `--identity` | `~/.ssh/id_ed25519` | 本地私钥路径；确认后缺失则生成，只上传公钥。 |
+| `--conda` | 探测 | 非标准安装时填机器人上 Conda **可执行文件**路径。 |
+| `--advanced` | 关 | 逐项复核技术参数/存储；最终确认处也可输入 `edit`。 |
+| `--shell` | 关 | 验证后在同一终端进入机器人；`exit` 返回。 |
+| `--dry-run` | 关 | 离线预览流程，不连接、不写文件，不代表真机验证。 |
 | `--prepare-key` | 关 | 只在电脑生成（如缺失）并显示 SSH 公钥、指纹，不连接机器人。可搭配 `--identity`，不与 `--dry-run` 同用。 |
 | `-h`、`--help` | 关 | 查看部署向导用法后退出。 |
 

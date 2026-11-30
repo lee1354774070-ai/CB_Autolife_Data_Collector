@@ -6,7 +6,7 @@ Run these commands in **Bash on the target robot** after its revision, storage, 
 
 ## 1. Before every session
 
-SSH to the robot using your workstation alias. Verify the host and mount, then choose **one** mode. Change the checkout path below if necessary. The `site.env` file was created during deployment; it is not included in the repository. Source it again in each new SSH shell.
+With `--shell`, you are already on the robot: continue in the same terminal. For a later session, run `python3 scripts/deploy_collector.py --mode connect --shell` from the workstation checkout. Load the site settings in each fresh shell, verify the host and mount, then choose one mode.
 
 ```bash
 cd "$HOME/CB_Autolife_Data_Collector"

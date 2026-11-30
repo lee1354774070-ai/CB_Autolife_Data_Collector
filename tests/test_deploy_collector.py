@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,7 @@ class ReleaseTests(unittest.TestCase):
         self.sha = self.commit('first')
         self.req = dict(mode='install', robot_id='999', user='demo', conda=str(self.conda), sha=self.sha,
                         data=str(self.data), model='s3', domain='0', camera='auto', env_name='collector',
-                        backend='cpu', helper='', clone='')
+                        backend='cpu', helper='', clone='', allow_local=True)
 
     def commit(self, label):
         (self.src / 'revision.txt').write_text(label)
@@ -216,8 +217,18 @@ class ReleaseTests(unittest.TestCase):
     def test_core_wizard_against_isolated_target(self):
         key = self.root/'ephemeral'
         command('ssh-keygen','-q','-t','ed25519','-N','','-f',key)
+        sessions, prompts = [], []
         def transport(conn, stage, payload, stream=None):
-            if stage == 'inspect': return target.inspect_host(payload)
+            if stage == 'identity': return target.identity(payload)
+            if stage == 'presence': return self.dest.exists()
+            if stage == 'inspect':
+                return dict(target.inspect_host(payload), factory={'ROBOT_TYPE':'autolife_s3','ROS_DOMAIN_ID':'13'},
+                            disks=[], interpreters=[])
+            if stage == 'storage':
+                try:
+                    return {'disk':target.storage(payload['path'], self.home, allow_create=payload['create'])}
+                except ValueError as exc:
+                    return {'error':str(exc)}
             if stage == 'plan': return target.plan(payload)
             if stage == 'enroll':
                 self.assertEqual(target.plan(payload),payload['approved'])
@@ -227,23 +238,111 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(stage,'apply')
                 target.apply_release(payload,payload['approved'],stream)
         def answers(prompt):
-            if '型号' in prompt: return 's3'
+            prompts.append(prompt)
+            if '机器人地址' in prompt: return 'demo@example.invalid:2222'
+            if '已有部署' in prompt: return 'upgrade'
             if '数据父目录' in prompt: return str(self.data)
-            if 'backend' in prompt: return 'cpu'
+            if '确认使用本地盘' in prompt: return 'local'
             if '核实目标' in prompt: return 'autolife-robot-999/999'
             return ''
         @contextmanager
-        def login(conn): yield conn
+        def login(conn):
+            sessions.append((conn.user, conn.host, conn.port))
+            yield conn
         with patch.object(wizard,'ROOT',self.src), patch.object(wizard.Connection,'login',login), \
              patch.object(wizard.Connection,'worker',transport), patch.object(wizard.Connection,'prove_key',side_effect=[False,True,True]) as proof, \
              patch('builtins.input',side_effect=answers), patch.object(sys.stdin,'isatty',return_value=True), \
              redirect_stdout(io.StringIO()):
-            for mode in ('install','upgrade'):
-                wizard.main(['--mode',mode,'--robot-id','999','--host','example.invalid','--user','demo',
-                             '--port','2222','--identity',str(key),'--conda',str(self.conda)])
+            for _ in range(2):
+                wizard.main(['--identity',str(key),'--conda',str(self.conda)])
             self.assertEqual(proof.call_count,3)  # Fresh verification after enrollment; no re-enrollment on upgrade.
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
+        self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
+        self.assertFalse(any('型号' in p or 'ROS 域' in p or '采集环境名' in p for p in prompts))
+        self.assertEqual(target.site(self.config)[0]['ROS_DOMAIN_ID'], '13')
+
+    def test_unmounted_nas_and_explicit_home_storage_with_deferred_creation(self):
+        with self.assertRaisesRegex(ValueError, 'missing mount'):
+            target.storage(str(self.home/'nas'), self.home, allow_create=True)
+        (self.home/'nas').mkdir()
+        with self.assertRaisesRegex(ValueError, 'missing mount'):
+            target.storage(str(self.home/'nas'), self.home)
+        path = self.home/'collector_data'
+        req = dict(self.req, data=str(path), create_data=True, allow_local=False)
+        with self.assertRaisesRegex(ValueError, 'explicit consent'):
+            target.plan(req)
+        req['allow_local'] = True
+        receipt = target.plan(req)
+        self.assertTrue(receipt['storage']['create'])
+        self.assertFalse(path.exists())
+        with self.assertRaisesRegex(ValueError, 'changed since selection'):
+            target.plan(dict(req,storage_expected=dict(receipt['storage'], local=False)))
+        (self.home/'fail-probe').touch()
+        with self.assertRaises(subprocess.CalledProcessError):
+            target.apply_release(req, receipt, self.bundle())
+        self.assertFalse(path.exists())
+        (self.home/'fail-probe').unlink()
+        self.apply(req)
+        self.assertTrue(path.is_dir())
+        self.assertEqual(self.good_data.read_bytes(),b'never touch recorded data')
+
+    def test_recover_storage_errors_on_the_same_connection_and_keep_saved_path(self):
+        from unittest.mock import Mock
+        conn = Mock()
+        host = dict(home=str(self.home), site={}, disks=[], base=str(self.home/'conda'))
+        def worker(stage, req):
+            if stage == 'disks': return []
+            try:
+                return {'disk':target.storage(req['path'],self.home,allow_create=req['create'])}
+            except ValueError as exc:
+                return {'error':str(exc)}
+        conn.worker.side_effect = worker
+        with patch('builtins.input',side_effect=[str(self.home/'nas'),'shell','r','local']), redirect_stdout(io.StringIO()):
+            settings = wizard.select_storage(conn,{},host,False)
+        conn.shell.assert_called_once_with()
+        self.assertEqual(settings['data'],str(self.home/'collector_data'))
+        self.assertTrue(settings['allow_local'])
+        self.assertFalse(Path(settings['data']).exists())
+        host['site']={'OUTPUT_BASE_DIR':str(self.home/'nas')}
+        with patch('builtins.input',return_value='quit'), self.assertRaisesRegex(ValueError,'preserved'), redirect_stdout(io.StringIO()):
+            wizard.select_storage(conn,{},host,False)
+
+    def test_proven_sdk_clone_and_helper_need_no_technical_prompts(self):
+        from unittest.mock import Mock
+        prefix = self.home/'conda/envs/robot_env_v3'
+        data = dict(path=str(self.data), local=False, create=False, mount={'target':'/data'})
+        host = dict(home=str(self.home),base=str(self.home/'conda'),site={},site_digest=None,
+                    envs=['robot_env_v3'], disks=[data], alshm=True, legacy=False,
+                    factory={'ROBOT_TYPE':'autolife_s3'}, interpreters=[
+                        dict(path=str(prefix/'bin/python'), py312=True, sdk=True, helper=True, cloneable=True)])
+        conn = Mock()
+        conn.worker.return_value={'disk':data}
+        req=dict(mode='install', robot_id='367')
+        with patch('builtins.input',side_effect=AssertionError), redirect_stdout(io.StringIO()):
+            wizard.settings(conn,req,host,False)
+        self.assertEqual((req['clone'],req['helper'],req['domain']),(str(prefix),str(prefix/'bin/python'),'0'))
+        self.assertTrue(req['expect_sdk'])
+        self.assertFalse(req['allow_local'])
+        self.assertEqual(conn.worker.call_count,1)
+
+    def test_mount_replaced_during_qualification_blocks_code_site_and_data_creation(self):
+        path = self.home/'collector_data'
+        req = dict(self.req,data=str(path),create_data=True)
+        approved = target.plan(req)
+        original, changed = target.mounts, False
+        def mounts(anchor=None):
+            rows = original(anchor)
+            return [dict(row,id=987654321) for row in rows] if changed else rows
+        def swap(*_):
+            nonlocal changed
+            changed = True
+        with patch.object(target,'mounts',side_effect=mounts), patch.object(target,'qualify',side_effect=swap):
+            with self.assertRaisesRegex(ValueError, 'mount changed'):
+                target.apply_release(req, approved, self.bundle())
+        self.assertFalse(path.exists())
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.dest.exists())
 
     def test_new_workstation_or_network_only_checks_identity_even_during_collection(self):
         self.apply()
@@ -279,6 +378,43 @@ class ReleaseTests(unittest.TestCase):
 
 
 class AuthenticationTests(unittest.TestCase):
+    def test_new_workstation_creates_keypair_without_reprompting_to_derive_its_public_half(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp)/'workstation'/ 'id_ed25519'
+            sysrun = wizard.checked
+            def keygen(cmd, **kw):
+                self.assertNotIn('-y',cmd)
+                return sysrun([*cmd,'-q','-N',''],**kw)
+            with patch.object(wizard,'checked',side_effect=keygen), redirect_stdout(io.StringIO()):
+                value = wizard.public_key(key)
+            self.assertEqual(wizard.public_key(key),value)
+            self.assertEqual(len(value.split()),2)
+
+    def test_ssh_failure_can_retry_in_place_but_never_bypasses_host_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = wizard.Connection('example.invalid','demo','22',Path(tmp)/'no-key',Path(tmp)/'socket')
+            results = [subprocess.CompletedProcess([],255),subprocess.CompletedProcess([],0)]
+            with patch.object(subprocess,'run',side_effect=results) as run, patch('builtins.input',return_value='retry'), redirect_stdout(io.StringIO()):
+                with conn.login() as session:
+                    self.assertIs(conn,session)
+            for call in run.call_args_list:
+                self.assertIn('StrictHostKeyChecking=ask',call.args[0])
+                self.assertNotIn('StrictHostKeyChecking=no',call.args[0])
+            self.assertIn('ProxyCommand=false',conn.session())
+
+    def test_bilingual_release_guides_cover_options_anchors_and_shell_syntax(self):
+        for suffix in ('', '_zh'):
+            root = wizard.ROOT
+            guide = (root/'docs'/f'NEW_ROBOT_DEPLOYMENT{suffix}.md').read_text()
+            ref = (root/'docs'/f'PARAMETER_REFERENCE{suffix}.md').read_text()
+            for anchor in ('wizard','new-robot','existing-robot','existing-access','after-install','live-input','stationary'):
+                self.assertIn(f'id="{anchor}"', guide)
+            for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--advanced','--identity',
+                        '--conda','--prepare-key','--dry-run'):
+                self.assertIn(f'`{opt}`', ref)
+            for code in re.findall(r'^```bash\n(.*?)^```', guide, re.S|re.M):
+                subprocess.run(['bash','-n'],input=code,text=True,check=True)
+        self.assertIn('[简体中文](README_zh.md)', (wizard.ROOT/'README.md').read_text())
     def test_prepare_key_offline_displays_only_the_actual_public_half(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = Path(tmp)/'identity'
@@ -353,6 +489,13 @@ class AuthenticationTests(unittest.TestCase):
             self.assertFalse(key.parent.exists())
         for host in ('-oX', 'x;touch', 'https://robot', '192.168.1.999'):
             with self.assertRaises(ValueError): wizard.host_name(host)
+
+    def test_address_defaults_ipv6_and_conflicting_flags(self):
+        self.assertEqual(wizard.endpoint('192.168.48.177'),('192.168.48.177','ubuntu','22'))
+        self.assertEqual(wizard.endpoint('user@[fd00::1]:2222'),('fd00::1','user','2222'))
+        for addr in ('root@host', 'host:70000', 'https://host', 'user@host:notaport', 'x@a@b'):
+            with self.assertRaises(ValueError): wizard.endpoint(addr)
+        with self.assertRaises(ValueError): wizard.endpoint('operator@host','other')
 
 
 if __name__ == '__main__':

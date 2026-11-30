@@ -6,7 +6,7 @@
 
 ## 1. 每场开始前
 
-电脑通过自己配置的 SSH 别名登录。先确认真的是目标机和预期数据盘，再选**一种**模式。源码已放到其他路径时，替换下面的 `cd`。`site.env` 是部署时保存的本站配置；不是 Collector 自带文件。新开的 SSH 终端需要再加载。
+若部署时加了 `--shell`，当前终端已经在机器人上，直接执行下面的命令。以后从电脑的独立仓库运行 `python3 scripts/deploy_collector.py --mode connect --shell` 也可在同一终端连接。每次进入新 Shell 时重新加载下面的站点配置，核对主机、磁盘后只选一种模式。
 
 ```bash
 cd "$HOME/CB_Autolife_Data_Collector"
