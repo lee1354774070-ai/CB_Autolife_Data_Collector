@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
-from dagger.compat import CommandGate, CompatibilityPublisher, FEATURES, SERVICE, check_host
+from dagger.compat import CommandGate, CompatibilityPublisher, FEATURES, SERVICE, check_host, hand_observation_contract
 from dagger.desktop_copy import render
 
 
@@ -70,6 +70,16 @@ class CompatibilityTest(unittest.TestCase):
             check_host(state, fifo=fifo, jpeg_fill=True)
         contract.update(allow_jpeg_frame_fill=True)
         self.assertEqual(check_host(state, fifo=fifo, jpeg_fill=True), contract)
+        disabled = hand_observation_contract({})
+        enabled = hand_observation_contract(dict(WITH_FORCE='1',WITH_TACTILE='1',TACTILE_EVENT_THRESHOLD_N='2.5'))
+        self.assertEqual(check_host(state,fifo=fifo,hand_observations=disabled),contract)
+        with self.assertRaisesRegex(ValueError,'observations differ'):
+            check_host(state,fifo=fifo,hand_observations=enabled)
+        contract['hand_observations'] = enabled
+        self.assertEqual(check_host(state,fifo=fifo,hand_observations=enabled),contract)
+        for different in (dict(enabled,eventThresholdN=None),dict(enabled,tactile=False),dict(enabled,force=False)):
+            with self.assertRaisesRegex(ValueError,'observations differ'):
+                check_host(state,fifo=fifo,hand_observations=different)
         self.assertEqual(check_host(state, fifo=fifo, eef_state=False, eef_action=False), contract)
         for options in ({'fifo': '/tmp/other'}, {'fifo': fifo, 'task_text': 'other'},
                         {'fifo': fifo, 'publish': True}, {'fifo': fifo, 'depth': True},

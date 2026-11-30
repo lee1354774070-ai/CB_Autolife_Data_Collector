@@ -28,10 +28,12 @@ sys.path.insert(0, str(ROOT))
 from dagger.dependencies import conflicting_processes, validate, validate_saved_reset
 from dagger.runtime_copy import prepare_copy
 from dagger.robot_profile import resolve_robot, recorder_cpus
+from dagger.compat import hand_observation_contract
 
 
 def environment(task: str, text: str | None, source: dict[str, str], *, reset_only=False) -> dict[str, str]:
     env = dict(source)
+    hand_observation_contract(env)  # validate before any recorder or controller is started
     for name, default in (("DAGGER_PUBLISH", "0"), ("WITH_HEAD", "1"),
                           ("WITH_UPPER_WAIST", "1"), ("WITH_WAIST", "0"), ("WITH_DEPTH", "0"),
                           ("WITH_EEF_STATE", "0"), ("WITH_EEF_ACTION", "0")):

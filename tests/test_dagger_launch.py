@@ -51,6 +51,19 @@ class DaggerLaunchTest(unittest.TestCase):
     def env(self, **updates):
         return environment("towel_dagger", None, {"DAGGER_SERVER_URL": "http://thor:8777", "ROBOT_ID": "300", **updates})
 
+    def test_hand_observations_reach_owned_recorder_without_changing_control(self):
+        for force in ('0','1'):
+            for touch in ('0','1'):
+                optional = {'TACTILE_EVENT_THRESHOLD_N':'2.5'} if touch == '1' else {}
+                env = self.env(WITH_FORCE=force, WITH_TACTILE=touch, **optional)
+                self.assertEqual((env['WITH_FORCE'],env['WITH_TACTILE']), (force,touch))
+                self.assertEqual((env['DAGGER_PUBLISH'],env['_COLLECTOR_DAGGER_RECORDING'],env['ACTION_MODE']),('0','1','joint'))
+                self.assertEqual(env.get('TACTILE_EVENT_THRESHOLD_N'),optional.get('TACTILE_EVENT_THRESHOLD_N'))
+        for invalid in (dict(WITH_FORCE='oops'),dict(WITH_TACTILE='1',TACTILE_EVENT_THRESHOLD_N='nan'),
+                        dict(WITH_TACTILE='0',TACTILE_EVENT_THRESHOLD_N='1'),dict(GRIPPER_TACTILE_LIMIT_N='1')):
+            with self.assertRaises(ValueError):
+                self.env(**invalid)
+
     def test_defaults_are_no_publish_new_controller_and_21d(self):
         env = self.env()
         self.assertEqual(env["DAGGER_PUBLISH"], "0")

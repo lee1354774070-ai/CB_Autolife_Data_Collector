@@ -369,8 +369,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.subtasks = args.subtasks_json
     if args.dagger and (args.action_mode != "joint" or args.fallback_action_to_state or args.subtasks):
         parser.error("DAgger requires --action-mode joint, no state fallback, and no subtask plan")
-    if args.dagger and (args.with_force or args.with_tactile):
-        parser.error("Hand force and tactile recording is available in keyboard, VR and subtask modes")
     if not math.isfinite(args.dagger_start_timeout_sec) or args.dagger_start_timeout_sec <= 0:
         parser.error("--dagger-start-timeout-sec must be finite and positive")
     timing_limits = (args.image_poll_fps, args.state_warmup_sec, args.camera_warmup_sec,

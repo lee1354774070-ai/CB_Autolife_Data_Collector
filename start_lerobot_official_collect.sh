@@ -71,10 +71,9 @@ MODE_CONFIG="$(python3 "${SCRIPT_DIR}/collector_modes.py" --mode "${COLLECTOR_MO
 read -r COLLECTOR_MODE VR_CONTROL SUBTASK_COUNT <<< "${MODE_CONFIG}"
 printf 'AutoLife Collector | mode=%s | %s\n' "${COLLECTOR_MODE}" "${SCRIPT_DIR}"
 if [ "${COLLECTOR_MODE}" = "dagger" ]; then
-    if [[ "${WITH_FORCE}" = "1" || "${WITH_TACTILE}" = "1" ]]; then
-        echo "ERROR: WITH_FORCE and WITH_TACTILE are supported in keyboard, vr and subtask modes." >&2
-        exit 2
-    fi
+    # The owned recorder consumes these passive streams; attach verifies the
+    # running host's schema instead of reconfiguring it.
+    export WITH_FORCE WITH_TACTILE
     exec python3 "${SCRIPT_DIR}/dagger/run.py" "$@"
 fi
 # Factory VR modes read controller targets from the continuous status stream.

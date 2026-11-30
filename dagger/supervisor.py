@@ -14,7 +14,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from .control.core import Mode, finite_vector
 from .control.supervisor_node import HgDaggerSupervisor
-from .compat import CommandGate, CompatibilityPublisher, FEATURES, SERVICE, VERSION
+from .compat import CommandGate, CompatibilityPublisher, FEATURES, SERVICE, VERSION, hand_observation_contract
 from .status_cache import CachedCollector
 from .trace import AsyncTrace
 from vr_feedback import feedback_packet
@@ -40,6 +40,7 @@ class CollectorDaggerSupervisor(HgDaggerSupervisor):
         # services and worker resources. A failed constructor cannot clean up
         # a partially owned control stack reliably.
         robot = resolve_robot(os.environ)
+        hands = hand_observation_contract(os.environ)
         self._cancel_start = False
         self._closing = False
         self._finish_outcome = None
@@ -65,6 +66,7 @@ class CollectorDaggerSupervisor(HgDaggerSupervisor):
             version=VERSION, instance_id=self._operator_gate.instance_id, robot_id=robot.robot_id, robot_profile=robot.model,
             domain_id=os.environ.get('ROS_DOMAIN_ID', '0'),
             command_service=SERVICE, features=FEATURES,
+            hand_observations=hands,
             hardware_publish=os.environ.get('DAGGER_PUBLISH', '0') == '1',
             with_depth=os.environ.get('WITH_DEPTH', '0') == '1',
             allow_jpeg_frame_fill=os.environ.get('ALLOW_JPEG_FRAME_FILL', '0') == '1',

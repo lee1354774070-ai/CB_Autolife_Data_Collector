@@ -13,7 +13,7 @@ import tty
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dagger.compat import SERVICE, check_host
+from dagger.compat import SERVICE, check_host, hand_observation_contract
 from dagger.robot_profile import resolve_robot
 
 
@@ -29,6 +29,7 @@ def main():
     from std_msgs.msg import String
     try:
         robot = resolve_robot(os.environ)
+        hands = hand_observation_contract(os.environ)
     except ValueError as exc:
         parser.error(str(exc))
     publish = os.environ.get('DAGGER_PUBLISH', '0')
@@ -83,7 +84,8 @@ def main():
             return check_host(latest, fifo=fifo, task_text=expected_text,
                               publish=publish == '1', depth=None if depth is None else depth == '1',
                               jpeg_fill=None if fill is None else fill == '1',
-                              domain=robot.domain, robot_id=robot.robot_id, robot_profile=robot.model, **eef)
+                              domain=robot.domain, robot_id=robot.robot_id, robot_profile=robot.model,
+                              hand_observations=hands, **eef)
         identity = host()['instance_id']
         if not client.wait_for_service(timeout_sec=2):
             raise RuntimeError('Compatible command endpoint unavailable')

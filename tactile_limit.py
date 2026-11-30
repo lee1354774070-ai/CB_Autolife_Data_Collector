@@ -34,8 +34,8 @@ def positive_limit(value, name=OPTION) -> float:
 def event_threshold(value, with_tactile, mode):
     if value is None:
         return None
-    if not with_tactile or mode == "dagger":
-        raise ValueError(f"{EVENT_OPTION} requires WITH_TACTILE=1 in keyboard, vr or subtask mode")
+    if not with_tactile or mode not in {"keyboard", "vr", "subtask", "dagger"}:
+        raise ValueError(f"{EVENT_OPTION} requires WITH_TACTILE=1 in a supported recording mode")
     return positive_limit(value, EVENT_OPTION)
 
 
