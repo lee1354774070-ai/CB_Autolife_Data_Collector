@@ -28,7 +28,7 @@ Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's
 
 Install/upgrade sends only the displayed commit and runs a synthetic LeRobot write/read check. It does not prove live cameras, valid episodes, VR or motion. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) in the same terminal.
 
-**Conda clone reports `OfflineError`?** The wizard tries the robot's cache first. Only at the `download/stop` prompt, type `download` to allow missing clone packages to be fetched, or press Enter to stop. To retry a failed initial install, rerun the same wizard; do not remove the factory environment or data. See [clone recovery](docs/NEW_ROBOT_DEPLOYMENT.md#clone-recovery).
+**Resuming a failed first install?** On the workstation run `git pull --ff-only`, then the same `python3 scripts/deploy_collector.py --shell` command. If Conda finished cloning, the wizard resumes the private environment, including the TorchAudio and Streamlit/PyArrow conflicts seen on 367. Do not delete the environment or data. A cache-miss notice is not a failure: only at `download/stop`, type `download` to fetch missing clone packages, or press Enter to stop. See [clone recovery](docs/NEW_ROBOT_DEPLOYMENT.md#clone-recovery).
 
 <a id="parameters"></a>
 <a id="action-modes"></a>

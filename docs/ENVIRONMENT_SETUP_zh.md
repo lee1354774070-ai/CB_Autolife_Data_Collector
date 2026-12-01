@@ -38,7 +38,7 @@ python3 scripts/setup_collector_env.py --help
 
 **已有同名环境不会被覆盖。** 同名环境不能同时运行两个安装程序。`base`、`lerobot`、`robot_env`、`robot_env_v3`、`cuda_env` 只允许 `--check`，不允许作为安装目标。
 
-克隆先用 Conda 原生离线缓存。只有确认缓存缺包才在当前终端询问：输入 `download` 允许补包一次，回车或 `stop` 停止。显式离线策略、非交互运行或权限等其他错误不会触发联网。已同意但下载失败仍停止，不擅自换源或跳过校验。
+克隆先用 Conda 原生离线缓存。重复缺包信息会合并为一条提示，这本身不是部署失败。只有确认缓存缺包才在当前终端询问：输入 `download` 允许补包一次，回车或 `stop` 停止。显式离线策略、非交互运行或权限等其他错误不会触发联网。补包失败或 `pip check` 检出依赖冲突都会停止部署，并显示具体错误。
 
 部署失败优先按[电脑端向导的恢复流程](NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)重试。单独使用本工具时，仅对本工具创建、参数完全相同的失败环境，在原命令后加 `--resume`。有完整创建回执才跳过克隆；若创建失败且目标不存在就重新创建。无法证明完整的旧目录不会修改。本次尝试新产生的非空残留保存在终端显示的 `.collector-incomplete-*/prefix`，不是已启用环境，但会占用磁盘空间。
 
@@ -48,6 +48,8 @@ python3 scripts/setup_collector_env.py --help
 PyArrow 25.0.0、PyAV 15.1.0、NumPy 2.2.6、OpenCV headless 4.13.0.92。
 GPU版使用cu126，CPU版使用cpu；其余间接依赖仍由pip解析，不是完整离线锁文件。
 torch/torchvision版本组合来自[PyTorch官方安装说明](https://pytorch.org/get-started/previous-versions/#v2-7-1)。
+
+**仅针对克隆副本：** 已有 TorchAudio 才将其对齐到 torch 的版本和后端（`2.7.1+cu126` 或 `2.7.1+cpu`），并验证原生库能导入。已有 Streamlit 则保留其版本，优先用 PyArrow `25.0.0`；仅当它明确排除此版本且接受 `25.0.1` 时才选补丁版（例如 Streamlit `1.66.1`）。两者都不满足就停止，不卸载 Streamlit，也不跳过 `pip check`。没有这两个可选包的环境不补装它们。解析结果在 pip 执行前写入安装记录，供中断后续装；原厂克隆源只读。
 
 不安装LeRobot全部模型训练extra，也不安装本工具不需要的torchcodec，以避免无关框架升级。
 克隆模式会复制源环境；新建模式需要联网获取Conda与pip包。安装前要求GPU至少16 GiB、CPU至少6 GiB空闲空间。

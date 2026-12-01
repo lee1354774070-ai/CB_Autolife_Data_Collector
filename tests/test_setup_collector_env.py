@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -37,6 +38,8 @@ class EnvironmentSetupTest(unittest.TestCase):
         self.calls = []
         self.runner = self.stack.enter_context(patch.object(setup, 'run', side_effect=self.command))
         self.checker = self.stack.enter_context(patch.object(setup, 'check_environment'))
+        self.profile = self.stack.enter_context(patch.object(setup, 'clone_profile', return_value={
+            'torchaudio': False, 'pyarrow': '25.0.0', 'streamlit': None}))
 
     def command(self, command, **kwargs):
         self.calls.append([str(value) for value in command])
@@ -73,7 +76,7 @@ class EnvironmentSetupTest(unittest.TestCase):
 
     def test_success_checks_before_publishing_ready(self):
         setup.main(self.args)
-        self.checker.assert_called_once_with(self.prefix, 'cpu', self.ros)
+        self.checker.assert_called_once_with(self.prefix, 'cpu', self.ros, profile=None)
         state = json.loads(self.marker.read_text())
         self.assertEqual(state['status'], 'ready')
         self.assertEqual(state['spec']['prefix'], str(self.prefix))
@@ -115,6 +118,7 @@ class EnvironmentSetupTest(unittest.TestCase):
         (self.prefix / 'bin/python').touch()
         setup.main(self.args + ['--check'])
         self.runner.assert_not_called()
+        self.profile.assert_not_called()
         self.checker.assert_called_once()
         self.assertFalse(self.marker.exists())
 
@@ -247,6 +251,24 @@ class EnvironmentSetupTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(error):
                 REAL_RUN([sys.executable, '-c', 'import sys; print(sys.argv[1], file=sys.stderr); sys.exit(1)', text],
                          diagnose_clone=True)
+
+    def test_offline_probe_summarizes_cache_misses_but_never_masks_a_real_error(self):
+        diagnostic = 'OfflineError: EnforceUnusedAdapter called with url https://mirror.invalid/pkg'
+        for extra, error in [('', setup.CloneCacheMiss), ('PermissionError: [Errno 13] Permission denied', subprocess.CalledProcessError)]:
+            with self.subTest(extra=extra):
+                lines = (['\x1b[31m' + diagnostic + '\x1b[0m', setup.CACHE_DETAIL, ''] * 30) + ['progress is visible', extra]
+                env = {**os.environ, 'FAKE_CONDA_OUTPUT': '\n'.join(lines)}
+                with contextlib.redirect_stdout(io.StringIO()) as log, self.assertRaises(error):
+                    REAL_RUN([sys.executable, '-c', 'import os,sys; print(os.environ["FAKE_CONDA_OUTPUT"]); sys.exit(1)'],
+                             env=env, diagnose_clone=True)
+                out = log.getvalue()
+                self.assertNotIn(diagnostic, out)
+                self.assertNotIn(setup.CACHE_DETAIL, out)
+                self.assertIn('progress is visible', out)
+                self.assertEqual(out.count('Some clone packages'), 0 if extra else 1)
+                self.assertLess(len(out.splitlines()), 8)
+                if extra:
+                    self.assertIn(extra, out)
 
     def test_wrong_python_clone_is_rejected_before_writes(self):
         source = self.base / 'envs/old_python'

@@ -374,6 +374,35 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Recovery target changed'):
             target.plan(req)
 
+    def test_workstation_rerun_selects_the_same_failed_retry_and_forwards_resume(self):
+        original = self.home / 'conda/envs/collector'
+        retry, vendor = (original.with_name(n) for n in ('collector_retry', 'robot_env_v3'))
+        for path in (original, retry, vendor):
+            (path/'bin').mkdir(parents=True)
+            (path/'bin/python').touch(mode=0o700)
+        spec = dict(version=1, clone=str(vendor), prefix=str(original))
+        for path, extra in ((original, {}), (retry, dict(stage='packages', prefix_id=prefix_id(retry),
+                                                         recovery_for=str(original)))):
+            marker_for(path).write_text(json.dumps(dict(status='failed', spec=dict(spec, prefix=str(path)), **extra)))
+            marker_for(path).chmod(0o600)
+        req = self.req.copy()
+        with patch.object(target, 'probe_python', side_effect=lambda p: dict(
+                path=p, py312=True, sdk=p==str(vendor/'bin/python'), helper=True, cloneable=True)):
+            found = target.discover(req)
+        found['factory'] = {'ROBOT_TYPE': 'autolife_s3'}
+        with patch('builtins.input', side_effect=AssertionError), patch.object(wizard, 'select_storage', return_value={}), redirect_stdout(io.StringIO()):
+            wizard.settings(Mock(), req, found, False)
+        self.assertEqual((req['env_name'], req['recovery_for'], req['clone']), (retry.name, str(original), str(vendor)))
+        state = target.plan(req)
+        self.assertEqual(state['environment'], 'resume')
+        with patch.object(target.subprocess, 'run') as qualify:
+            target.qualify(self.src, req, state)
+        cmd = qualify.call_args_list[0].args[0]
+        self.assertIn('--resume', cmd)
+        self.assertEqual(cmd[cmd.index('--name')+1], retry.name)
+        self.assertEqual(cmd[cmd.index('--clone')+1], str(vendor))
+        self.assertEqual(cmd[cmd.index('--recovery-for')+1], str(original))
+
     def test_new_package_checkpoint_resumes_only_matching_inode_and_install(self):
         prefix = self.home/'conda/envs/collector'
         (prefix/'bin').mkdir(parents=True)

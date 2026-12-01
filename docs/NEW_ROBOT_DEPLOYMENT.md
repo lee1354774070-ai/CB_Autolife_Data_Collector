@@ -75,6 +75,8 @@ After final approval, missing directories are created under the verified writabl
 <a id="clone-recovery"></a>
 **Recovery after a failed first install (including 367).** Run the two commands above from the same workstation terminal. For a failed legacy clone the wizard reuses the original name if only its receipt remains. If a partial directory is still there, it preserves it in place and shows a free name such as `collector_retry` in the plan. Use the interpreter shown in the final receipt. New installs record when Conda actually completed: a later pip failure can resume without recloning. A Python executable on its own is not proof. If the channel is unreachable, restore access or ask the administrator to supply the exact cached packages, then rerun. No second terminal and no manual deletion are required. This consent covers the Conda clone; subsequent pip installs still need their configured indexes or a site mirror.
 
+**367 stopped at `collector_retry/bin/python -m pip check`.** After updating the workstation checkout, rerun the same wizard and enter the robot's current address. With the matching install receipt the preview shows `Environment: resume .../envs/collector_retry/bin/python`. It fixes the inherited TorchAudio build and Streamlit's PyArrow exclusion **inside that clone only**; do not run pip in `robot_env_v3`. A completed deployment ends with `VERIFIED`, not pip's `Successfully installed`. If the preview unexpectedly says `create` instead of `resume`, press Enter to cancel and inspect the receipt.
+
 <a id="existing-robot"></a>
 ## 2B. Existing robot: upgrade
 

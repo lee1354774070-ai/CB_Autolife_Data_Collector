@@ -22,13 +22,15 @@ import sys
 import tempfile
 
 if __package__:
+    from ._clone_packages import BASE_ARROW
     from .deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
 else:
+    from _clone_packages import BASE_ARROW
     from deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
-    'lerobot==0.6.0', 'datasets==4.8.5', 'pyarrow==25.0.0', 'av==15.1.0',
+    'lerobot==0.6.0', 'datasets==4.8.5', f'pyarrow=={BASE_ARROW}', 'av==15.1.0',
     'numpy==2.2.6', 'opencv-python-headless==4.13.0.92',
 )
 
@@ -47,6 +49,7 @@ def parse_args(argv=None):
     mode.add_argument('--check', action='store_true', help='Check an existing environment without installing or configuring packages.')
     mode.add_argument('--dry-run', action='store_true', help='Print the installation plan without writing files or installing packages.')
     parser.add_argument('--_probe', choices=('cpu', 'nvjpeg'), help=argparse.SUPPRESS)
+    parser.add_argument('--_expected', type=json.loads, help=argparse.SUPPRESS)
     parser.add_argument('--recovery-for', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', args.name):
@@ -84,23 +87,35 @@ class CloneCacheMiss(RuntimeError):
 
 
 CACHE_ERROR = re.compile(r'^\s*(?:OfflineError|SpecNotFoundInPackageCache)\s*:|'
-                         r'\bEnforceUnusedAdapter called with url\b|'
-                         r'"exception_name"\s*:\s*"(?:OfflineError|SpecNotFoundInPackageCache)"')
+                         r'^\s*EnforceUnusedAdapter called with url\b|'
+                         r'^\s*"exception_name"\s*:\s*"(?:OfflineError|SpecNotFoundInPackageCache)"\s*,?\s*$')
+CACHE_DETAIL = 'This command is using a remote connection in offline mode.'
+ANSI_CSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+OTHER_ERROR = re.compile(r'^\s*(?!CondaMultiError:)(?:[\w.]+(?:Error|Exception)|ERROR)\s*:|'
+                         r'\b(?:Permission denied|No space left on device|Read-only file system)\b', re.I)
 
 
 def run(command, *, env=None, diagnose_clone=False):
     print('+ ' + shlex.join(map(str, command)), flush=True)
     if diagnose_clone:
-        # Conda versions differ in which stream contains OfflineError. Stream the
-        # original diagnostic and keep only a boolean, not a full install log.
+        # Conda repeats the same offline diagnostic per package (sometimes twice).
+        # Only collapse that diagnostic. A coexisting failure must remain fatal.
         with subprocess.Popen(list(map(str, command)), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors='replace') as proc:
-            miss = False
+            miss = other_failure = cache_block = False
             for line in proc.stdout:
+                plain = ANSI_CSI.sub('', line).strip()
+                if CACHE_ERROR.search(plain):
+                    miss = cache_block = True
+                    continue
+                if (miss and plain == CACHE_DETAIL) or (cache_block and not plain):
+                    continue
+                cache_block = False
+                other_failure |= bool(OTHER_ERROR.search(plain))
                 print(line, end='', flush=True)
-                miss |= bool(CACHE_ERROR.search(line))
             if code := proc.wait():
-                if miss:
+                if miss and not other_failure:
+                    print('部分克隆包未缓存 / Some clone packages are not in the local cache.', flush=True)
                     raise CloneCacheMiss('Conda clone cache is incomplete.')
                 raise subprocess.CalledProcessError(code, command)
         return
@@ -116,7 +131,7 @@ def approve_download(conda):
         raise RuntimeError('缺少克隆包且没有交互终端 / Clone cache incomplete; rerun in an interactive terminal to authorize downloads.')
     while True:
         try:
-            reply = input('缺少原厂环境的克隆包。允许机器人从原 Conda 源补包？输入 download；回车取消。\n'
+            reply = input('允许机器人从原 Conda 源补包？输入 download；回车取消。\n'
                           'Download the missing clone packages from the original Conda channels? [download/stop, default stop]: ').strip().lower()
         except EOFError:
             reply = ''
@@ -172,34 +187,53 @@ def atomic_json(path, payload):
         Path(temporary).unlink(missing_ok=True)
 
 
-def install_commands(conda, prefix, backend, source):
+def install_commands(conda, prefix, backend, source, *, profile=None):
     flavor = 'cu126' if backend == 'nvjpeg' else 'cpu'
     torch_pins = [f'torch==2.7.1+{flavor}', f'torchvision==0.22.1+{flavor}']
     create = [conda, 'create', '-y', '-p', prefix]
     create += ['--clone', source, '--offline'] if source else ['python=3.12', 'pip', '--no-default-packages']
     pip = [prefix / 'bin/python', '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check']
+    packages = list(PACKAGES)
+    if profile is not None:
+        if profile['torchaudio']:
+            torch_pins.append(f'torchaudio==2.7.1+{flavor}')
+        packages[packages.index(f'pyarrow=={BASE_ARROW}')] = 'pyarrow==' + profile['pyarrow']
+        if profile['streamlit'] is not None:
+            packages.append('streamlit==' + profile['streamlit'])
+        # Run pip in the verified target, ignoring user-site imports and keeping
+        # the existing package mirrors. The original request spec stays unchanged.
+        pip[1:1] = ['-I', '-B']
+        pip += ['--no-user', '--prefix', prefix]
     return [create,
             pip + torch_pins + ['--index-url', f'https://download.pytorch.org/whl/{flavor}'],
-            pip + list(PACKAGES) + torch_pins]
+            pip + packages + torch_pins]
 
 
-def check_environment(prefix, backend, ros_setup):
+def clone_profile(prefix, saved, env):
+    helper = Path(__file__).with_name('_clone_packages.py')
+    return json.loads(subprocess.check_output(
+        [prefix / 'bin/python', '-I', '-B', helper, prefix, json.dumps(saved)], env=env, text=True))
+
+
+def check_environment(prefix, backend, ros_setup, *, profile=None):
     env = os.environ.copy()
     for name in ('PYTHONHOME', 'PYTHONPATH', 'CYCLONEDDS_URI'):
         env.pop(name, None)
     env.update(PYTHONDONTWRITEBYTECODE='1', HF_HUB_OFFLINE='1', HF_DATASETS_OFFLINE='1',
                ROS_DOMAIN_ID='211', ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST',
                OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
-    run([prefix / 'bin/python', '-m', 'pip', 'check'], env=env)
+    run([prefix / 'bin/python', '-I', '-B', '-m', 'pip', 'check'], env=env)
     # Source ROS only inside this subprocess; no rclpy.init, subscriptions,
     # publishers or SHM reads are performed by the probe.
     run(['bash', '-c', 'set -e\nset +u\nsource "$1"\n'
          'export LD_LIBRARY_PATH="$2/lib:${LD_LIBRARY_PATH:-}"\n'
-         'exec "$2/bin/python" "$3" --_probe "$4"',
-         'collector-env-check', ros_setup, prefix, Path(__file__).resolve(), backend], env=env)
+         'py="$2/bin/python"; shift 2; exec "$py" -B -s "$@"',
+         'collector-env-check', ros_setup, prefix, Path(__file__).resolve(), '--_probe', backend,
+         *(['--_expected', json.dumps(profile)] if profile is not None else [])], env=env)
 
 
-def probe(backend):
+def probe(backend, expected=None):
+    from importlib import import_module
     from importlib.metadata import version
     import logging
     import av
@@ -211,6 +245,18 @@ def probe(backend):
     from jpeg_decoding import select_jpeg_decoder
     if sys.version_info[:2] != (3, 12):
         raise RuntimeError('ROS 2 Jazzy requires this installer to use Python 3.12')
+    extras = {}
+    if expected is not None:
+        expected_versions = {'pyarrow': expected['pyarrow']}
+        if expected['streamlit'] is not None:
+            expected_versions['streamlit'] = expected['streamlit']
+        if expected['torchaudio']:
+            import_module('torchaudio')  # Verify the native ABI, not just the wheel metadata.
+            flavor = 'cu126' if backend == 'nvjpeg' else 'cpu'
+            expected_versions.update(torch=f'2.7.1+{flavor}', torchvision=f'0.22.1+{flavor}', torchaudio=f'2.7.1+{flavor}')
+        extras = {name: version(name) for name in expected_versions}
+        if extras != expected_versions:
+            raise RuntimeError(f'采集副本依赖版本不符 / Clone package mismatch: {extras}; expected {expected_versions}')
     logging.basicConfig(level=logging.INFO)
     decoder = select_jpeg_decoder('nvjpeg' if backend == 'nvjpeg' else 'opencv',
                                   'cuda:0', logging.getLogger('collector-setup'))
@@ -242,7 +288,7 @@ def probe(backend):
                 raise RuntimeError('Encoded probe video did not decode to three frames')
     print(json.dumps({'status': 'ready', 'python': sys.executable, 'jpeg_backend': 'nvjpeg' if decoder else 'opencv',
                       'cuda': torch.version.cuda, 'packages': {name.split('==')[0]: version(name.split('==')[0])
-                      for name in (*PACKAGES, 'torch', 'torchvision')},
+                      for name in (*PACKAGES, 'torch', 'torchvision')} | extras,
                       'verified': ['ROS imports', 'JPEG probe', 'LeRobot save', 'Parquet', 'video decode'],
                       'hardware_control': False}, indent=2))
 
@@ -250,7 +296,7 @@ def probe(backend):
 def main(argv=None):
     args = parse_args(argv)
     if args._probe:
-        probe(args._probe)
+        probe(args._probe, args._expected)
         return
     if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64'):
         raise RuntimeError('This installer targets Linux x86_64 robots, not Jetson/Thor or other platforms.')
@@ -274,10 +320,12 @@ def main(argv=None):
         source = (Path(args.clone) if Path(args.clone).is_absolute() else base / 'envs' / args.clone).resolve()
         if source == prefix or not (source / 'bin/python').is_file():
             raise RuntimeError('Clone source must be an existing, different environment')
-        version = subprocess.check_output([str(source / 'bin/python'), '-c',
+        version = subprocess.check_output([str(source / 'bin/python'), '-I', '-B', '-c',
                    'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'], text=True).strip()
         if version != '3.12':
             raise RuntimeError('Clone source must use Python 3.12 for ROS 2 Jazzy; use a fresh install instead.')
+    # spec describes the operator's original request (including 6f7af47
+    # receipts). Record the clone-specific pins separately before mutating pip.
     commands = install_commands(conda, prefix, backend, source)
     marker = marker_for(prefix)
     spec = dict(version=1, prefix=str(prefix), backend=backend, clone=str(source) if source else None,
@@ -291,6 +339,8 @@ def main(argv=None):
         print(json.dumps(spec, indent=2))
         for command in commands:
             print(shlex.join(map(str, command)))
+        if source:
+            print('克隆完成后按副本实际包选择 TorchAudio/PyArrow / Inherited wheels are checked after clone creation.')
         print('Then: pip check, isolated synthetic probe, configure LEROBOT_PY for this environment only.')
         return
     required_gb = 16 if backend == 'nvjpeg' else 6
@@ -315,15 +365,28 @@ def main(argv=None):
         state = dict(spec=spec, status='installing', stage='create', recovery_for=args.recovery_for)
         if args.resume and record.get('stage') == 'packages':
             state.update(stage='packages', prefix_id=record['prefix_id'])
+            if 'clone_packages' in record:
+                state['clone_packages'] = record['clone_packages']
         atomic_json(marker, state)
         try:
             if state['stage'] == 'create':
                 owned = create_environment(commands[0], prefix, source)
                 state.update(stage='packages', prefix_id=owned)
                 atomic_json(marker, state)
+            env = profile = None
+            if source is not None:
+                env = {k: v for k, v in os.environ.items() if k not in
+                       ('PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE', 'PIP_TARGET', 'PIP_PREFIX', 'PIP_ROOT', 'PIP_USER')}
+                profile = clone_profile(prefix, state.get('clone_packages'), env)
+                commands = install_commands(conda, prefix, backend, source, profile=profile)
+                state['clone_packages'] = profile
+                atomic_json(marker, state)
+                audio = ('2.7.1+cu126' if backend == 'nvjpeg' else '2.7.1+cpu') if profile['torchaudio'] else '-'
+                print(f"采集副本依赖 / Clone packages: PyArrow={profile['pyarrow']}, "
+                      f"TorchAudio={audio}, Streamlit={profile['streamlit'] or '-'}", flush=True)
             for command in commands[1:]:
-                run(command)
-            check_environment(prefix, backend, args.ros_setup)
+                run(command, env=env)
+            check_environment(prefix, backend, args.ros_setup, profile=profile)
             run([conda, 'env', 'config', 'vars', 'set', '-p', prefix, f'LEROBOT_PY={prefix}/bin/python'])
             atomic_json(marker, dict(state, status='ready'))
         except BaseException:

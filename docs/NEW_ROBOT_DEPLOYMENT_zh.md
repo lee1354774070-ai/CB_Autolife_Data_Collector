@@ -75,6 +75,8 @@ python3 scripts/deploy_collector.py --shell
 <a id="clone-recovery"></a>
 **首次部署克隆失败后怎么恢复（包括 367）：** 在电脑的同一终端执行上面的两条命令。若旧版只留下失败记录、没有环境目录，向导会沿用原名；若已有无法证明完整的旧目录，向导会原地保留它，预览可能显示 `collector_retry` 等空闲名称。使用最终回执中的解释器即可。新版会记录 Conda 是否完整创建了环境：之后若只是 pip 安装失败，重试不必重新克隆。不能只凭已有 `bin/python` 判定成功。若补包时包源不可达，先恢复网络，或请管理员备齐相同版本的缓存包，再重跑；不用再开终端或手动删环境。这里的授权只针对 Conda 克隆，后续 pip 安装仍需要可用的包源或站点镜像。
 
+**367 停在了 `collector_retry/bin/python -m pip check`：** 更新电脑端仓库后重跑原向导，填机器人当前地址。安装记录匹配时，预览会显示 `Environment: resume .../envs/collector_retry/bin/python`。只在这个副本中更换不匹配的 TorchAudio，以及 Streamlit 不接受的 PyArrow；**不要在 `robot_env_v3` 里执行 pip**。以最终出现的 `部署验证通过 / VERIFIED` 为准，不是看到 pip 的 `Successfully installed` 就结束。如果预期续装但显示 `create`，先按回车取消，核对安装记录。
+
 <a id="existing-robot"></a>
 ## 2B. 老机器人：保留数据升级
 

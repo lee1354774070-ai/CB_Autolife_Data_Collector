@@ -42,7 +42,7 @@ environment name or absolute prefix.
 
 Existing environments are never overwritten. `base`, `lerobot`, `robot_env`, `robot_env_v3` and `cuda_env` may be checked, not used as install targets. Concurrent installers for the same target are rejected.
 
-Clones first use Conda's own offline cache. Only a recognized cache miss allows an interactive `download` / `stop` choice (Enter stops). Explicitly offline Conda configuration, unrelated failures and noninteractive runs never authorize downloads. An authorized online failure stops; it does not switch channels or skip verification.
+Clones first use Conda's own offline cache. Repeated offline-cache diagnostics are summarized once; this notice is not a failed deployment. Only a recognized cache miss allows an interactive `download` / `stop` choice (Enter stops). Explicitly offline Conda configuration, unrelated failures and noninteractive runs never authorize downloads. A failed download or a nonzero `pip check` stops deployment; neither is hidden.
 
 For a deployment retry, prefer [the workstation wizard](NEW_ROBOT_DEPLOYMENT.md#clone-recovery). When running the helper directly, append `--resume` to the identical original command only for an installer-owned failure. A completed creation resumes at package installation; a failed creation with an absent target starts from scratch. Ambiguous legacy directories are not changed. A nonempty partial directory from the current creation attempt is preserved under the printed `.collector-incomplete-*/prefix` path; it is not an active environment and may consume disk space.
 
@@ -58,6 +58,16 @@ datasets 4.8.5, PyArrow 25.0.0, PyAV 15.1.0, NumPy 2.2.6 and OpenCV headless
 [official PyTorch pairing](https://pytorch.org/get-started/previous-versions/#v2-7-1).
 Transitive dependencies are still resolved by pip; this is not a complete
 offline lockfile. Training extras and torchcodec are not needed or installed.
+
+**Clones only:** if TorchAudio is already present, its build is aligned with
+torch (`2.7.1+cu126` or `2.7.1+cpu`). If the clone contains Streamlit, its
+version is kept: prefer PyArrow `25.0.0`; use `25.0.1` only when Streamlit
+excludes the baseline and accepts the patch (e.g. Streamlit `1.66.1`). If
+neither pin fits, stop; do not remove Streamlit or ignore `pip check`. Neither
+optional package is added to an environment that did not have it. These pins
+are recorded before pip runs, so an interrupted repair can resume. The factory
+clone source is read-only. If audio is present we also test its native import.
+
 The preflight requires at least 16 GiB free for GPU or 6 GiB for CPU. This is
 a minimum check, not a quota; large clone sources may need more space.
 
