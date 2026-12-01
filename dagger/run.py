@@ -29,6 +29,7 @@ from dagger.dependencies import conflicting_processes, validate, validate_saved_
 from dagger.runtime_copy import prepare_copy
 from dagger.robot_profile import resolve_robot, recorder_cpus
 from dagger.compat import hand_observation_contract
+from recording_paths import data_root, guard_recording_paths
 
 
 def environment(task: str, text: str | None, source: dict[str, str], *, reset_only=False) -> dict[str, str]:
@@ -67,7 +68,9 @@ def environment(task: str, text: str | None, source: dict[str, str], *, reset_on
                    else "/home/ubuntu/Autolife_VLA_Tools")
     env.setdefault("DAGGER_ROS_SETUP", default_ros_setup())
     env.setdefault("DAGGER_TOKEN_FILE", "/home/ubuntu/.config/autolife_hg_dagger/groot_server.token")
-    env.setdefault("OUTPUT_BASE_DIR", "/home/ubuntu/nas14")
+    env["OUTPUT_BASE_DIR"] = str(data_root(env))
+    session = Path(env["OUTPUT_BASE_DIR"]).expanduser() / task
+    guard_recording_paths(session, session / "dataset", session / "logs")
     for name in ("DAGGER_DEPENDENCY_ROOT", "DAGGER_TOOLS_ROOT", "DAGGER_ROS_SETUP", "DAGGER_TOKEN_FILE", "OUTPUT_BASE_DIR"):
         env[name] = str(Path(env[name]).expanduser().resolve())
     env.setdefault("IMAGE_POLL_FPS", "60")

@@ -21,7 +21,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `COLLECTOR_MODE` | `keyboard*` | keyboard, vr, subtask or dagger. Legacy VR_CONTROL/SUBTASKS_JSON inference applies only when mode is omitted. | · |
 | `TASK_NAME` | `mango_pick*` | Help label for the first positional argument (one directory name), not an exported variable. Required for DAgger. | `--task-name` |
 | `TASK_TEXT` | `auto` | Instruction stored with the episode. Overrides the second positional argument, then falls back to the directory name. | `--task-name` |
-| `OUTPUT_BASE_DIR` | `/home/ubuntu/nas14` | Parent of task directory; dataset/ and logs/ are siblings beneath it. Set this to the actual mounted volume. | · |
+| `OUTPUT_BASE_DIR` | `$HOME/collector_data` on the robot | No NAS needed. Site/env overrides the fallback. Output is `<parent>/<task_name>/dataset` with sibling `logs/`. Factory configuration is forbidden. | · |
 | `SUBTASKS_JSON` | `[]` | Ordered JSON array of stage strings. Must be nonempty in explicit subtask mode and empty in other explicit modes. | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | Physical number. Factory launcher uses numeric hostname suffix or 283; DAgger resolution otherwise falls back to 300. Always set explicitly on a new robot. | · |
 | `ROBOT_TYPE` | `autolife_s1*` | Dataset label, autolife_s3 for S3. Does not convert kinematics or payloads. DAgger checks model/profile consistency. | `--robot-type` |

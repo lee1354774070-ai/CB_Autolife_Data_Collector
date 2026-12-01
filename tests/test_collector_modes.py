@@ -19,8 +19,8 @@ class CollectorModeTest(unittest.TestCase):
             root = Path(directory)
             launcher = root / self.launcher.name
             shutil.copy2(self.launcher, launcher)
-            shutil.copy2(self.launcher.parent / "collector_modes.py", root / "collector_modes.py")
-            shutil.copy2(self.launcher.parent / "subtask_annotations.py", root / "subtask_annotations.py")
+            for name in ("collector_modes.py", "subtask_annotations.py", "tactile_limit.py", "recording_paths.py"):
+                shutil.copy2(self.launcher.parent / name, root / name)
             settings = root / ".config/autolife_collector/camera_session.json"
             settings.parent.mkdir(parents=True)
             settings.write_text("{}")
@@ -54,7 +54,7 @@ class CollectorModeTest(unittest.TestCase):
             launcher = root / self.launcher.name
             launcher.write_text(prefix + '\nprintf "ACTION_RESULT=%s" "${ACTION_MODE:-status_target}"\n')
             import shutil
-            for name in ('collector_modes.py', 'subtask_annotations.py'):
+            for name in ('collector_modes.py', 'subtask_annotations.py', 'tactile_limit.py'):
                 shutil.copy2(self.launcher.parent / name, root / name)
             (root / 'dagger').mkdir()
             (root / 'dagger/run.py').write_text('import os; print("ACTION_RESULT=" + os.environ["ACTION_MODE"])')

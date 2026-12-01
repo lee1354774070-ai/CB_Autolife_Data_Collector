@@ -19,6 +19,7 @@ from camera_config import (
     DEFAULT_IMAGE_POLL_FPS, DEFAULT_SYNC_IMAGE_BUFFER_SIZE, DEFAULT_SYNC_SIGNAL_BUFFER_SIZE,
 )
 from cli_help import show_requested_parameter_help
+from recording_paths import guard_recording_paths
 from subtask_annotations import parse_subtasks
 from tactile_limit import EVENT_OPTION, OPTION as TACTILE_LIMIT_ENV, event_threshold, reject_unverified_factory_limit
 
@@ -341,6 +342,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.gripper_tactile_limit_n is None:
         args.gripper_tactile_limit_n = os.environ.get(TACTILE_LIMIT_ENV)
     try:
+        guard_recording_paths(args.output_dir)
         if args.gripper_tactile_limit_n is not None:
             reject_unverified_factory_limit(args.gripper_tactile_limit_n)
         value = args.tactile_event_threshold_n

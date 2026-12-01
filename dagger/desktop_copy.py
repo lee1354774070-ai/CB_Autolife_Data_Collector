@@ -50,7 +50,7 @@ def render(source, tools_root, collector_root=None):
             if collector_root is not None and any(isinstance(t, ast.Name) and t.id == 'BASE' for t in node.targets):
                 node.value = ast.parse(f"Path({str(collector)!r})", mode='eval').body
             if any(isinstance(t, ast.Name) and t.id == 'DATA_ROOT' for t in node.targets):
-                node.value = ast.parse("Path(os.environ.get('OUTPUT_BASE_DIR', '/home/ubuntu/nas14'))", mode='eval').body
+                node.value = ast.parse("Path(os.environ.get('OUTPUT_BASE_DIR') or Path.home() / 'collector_data')", mode='eval').body
             if any(isinstance(t, ast.Name) and t.id == 'LOGS' for t in node.targets):
                 node.value = ast.parse("Path.home() / '.local/state/collector-compatible-dagger'", mode='eval').body
             if any(isinstance(t, ast.Name) and t.id == 'expected' for t in node.targets):

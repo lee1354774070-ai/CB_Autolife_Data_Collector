@@ -18,6 +18,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
+STORAGE_POLICY = ROOT / "recording_paths.py"
 
 
 def ask(label, default=None):
@@ -106,7 +107,13 @@ class Connection:
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
 
     def worker(self, phase, req, *, stream=None):
-        program = shlex.join(["python3", "-I", "-B", "-c", WORKER.read_text(), phase, json.dumps(req)])
+        # A new robot has no checkout. Load the same path policy in memory
+        # without writing bootstrap files or consuming the binary bundle on stdin.
+        bootstrap = ("import sys, types\n"
+                     "m = sys.modules['recording_paths'] = types.ModuleType('recording_paths')\n"
+                     "exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
+        program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, STORAGE_POLICY.read_text(),
+                              WORKER.read_text(), phase, json.dumps(req)])
         result = checked(self.session() + ["-T", self.host, program], capture=phase not in ("enroll", "apply"), stdin=stream or subprocess.DEVNULL)
         if result is not None:
             return json.loads(result)
@@ -205,17 +212,27 @@ def endpoint(value, user=None, port=None):
 
 def select_storage(conn, req, host, advanced):
     saved = host["site"].get("OUTPUT_BASE_DIR")
-    disks = host["disks"]
-    automatic = not advanced
+    local_path = str(Path(host["home"]) / "collector_data")
+    try_home = not (advanced or req.get("mode") == "upgrade" or host.get("code"))
+    if not saved and (req.get("mode") == "upgrade" or host.get("code")):
+        print("旧安装没有已登记的数据目录，请选择原路径或明确输入 local。/ "
+              "No data path recorded for this existing install. Select the original location or explicitly choose local.")
+    disks = None
     while True:
-        chose_local = False
+        home_only = False
+        listed_mount = None
         if saved:
-            path, create = saved, False
-            print("沿用已配置的数据目录 / Keeping configured data path:", path)
-        elif automatic and len(disks) == 1:
-            path, create = disks[0]["path"], disks[0]["create"]
-            print("发现唯一可写数据盘 / One writable data mount:", path)
+            home_only = saved == local_path
+            path, create = saved, home_only
+            print("核验已有数据目录 / Checking configured data path:", path)
+        elif try_home:
+            path, create, home_only = local_path, True, True
+            print("先检查本机数据目录，不需要 NAS / Checking local recording directory; no NAS required:", path)
         else:
+            if disks is None:
+                disks = conn.worker("disks", req)
+            print("挂载可写不等于可用于采集；确认用途后再选择。原厂配置目录不可用。\n"
+                  "Writable mounts are candidates, not approved data volumes. Choose only confirmed recording storage; factory configuration is excluded.")
             print("\n数据目录 / Storage: 输入编号、绝对路径、r 重扫、shell 在本终端处理挂载，或 local 使用本地盘；q 退出。"
                   "\nEnter a number, absolute path, r to rescan, shell for site maintenance here, or local for home storage; q to quit.")
             for i, d in enumerate(disks, 1):
@@ -233,28 +250,36 @@ def select_storage(conn, req, host, advanced):
                 disks = conn.worker("disks", req)
                 continue
             if answer == "local":
-                chose_local = True
-                path = str(Path(host["home"]) / "collector_data")
+                path, home_only = local_path, True
             elif answer.isdecimal() and 1 <= int(answer) <= len(disks):
-                path = disks[int(answer) - 1]["path"]
+                selected = disks[int(answer) - 1]
+                path, listed_mount = selected["path"], selected["mount"]
             elif answer.startswith("/"):
                 path = answer
             else:
                 print("无效选择 / Invalid selection.")
                 continue
-            create = True
-        automatic = False  # A stale automatic choice must not spin or be silently replaced.
-        result = conn.worker("storage", dict(req, path=path, base=host["base"], create=create))
+            create = listed_mount is None
+        try_home = False
+        result = conn.worker("storage", dict(req, path=path, base=host["base"], create=create, home_only=home_only))
         disk = result.get("disk")
         if not disk:
             print(result["error"])
+        elif listed_mount is not None and listed_mount != disk["mount"]:
+            print("刚选择的挂载已变，请重新核对。/ Selected mount changed; review the refreshed list.")
+            disks = conn.worker("disks", req)
+            continue
         elif disk["local"]:
             print(f"注意：{path} 位于系统盘/用户盘，并非独立数据盘，录制可能占满磁盘。"
                   f"\n{path} is on OS/home storage, not a separate data mount; recordings can exhaust it.")
-            if not chose_local and choice("确认使用本地盘 / Accept local storage?", ("local", "back"), "back") != "local":
+            if not home_only and choice("确认使用本地盘 / Accept local storage?", ("local", "back"), "back") != "local":
                 disk = None
         if disk:
-            return dict(data=path, create_data=disk["create"], allow_local=disk["local"], storage_expected=disk)
+            print("确认后新建 / Will create after approval:" if disk["create"] else "复用已有目录 / Reusing existing directory:", path)
+            if "free_gib" in result:
+                print(f"当前可用 / Currently available: {result['free_gib']} GiB")
+            return dict(data=path, create_data=disk["create"], allow_local=disk["local"],
+                        home_only=home_only, storage_expected=disk)
         if saved:
             action = choice("不替换现有配置；检查原挂载 / Keep saved path; inspect or retry its mount",
                             ("retry", "shell", "quit"), "quit")

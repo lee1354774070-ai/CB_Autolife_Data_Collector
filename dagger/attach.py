@@ -15,6 +15,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dagger.compat import SERVICE, check_host, hand_observation_contract
 from dagger.robot_profile import resolve_robot
+from recording_paths import data_root
 
 
 def main():
@@ -49,7 +50,7 @@ def main():
         eef['eef_' + key] = None if value is None else value == '1'
     if Path(args.task_name).name != args.task_name or args.task_name in ('', '.', '..'):
         parser.error('task_name must be a single directory name')
-    fifo = Path(os.environ.get('OUTPUT_BASE_DIR', '/home/ubuntu/nas14')) / args.task_name / '.official_recording_control'
+    fifo = data_root(os.environ) / args.task_name / '.official_recording_control'
     expected_text = os.environ.get('TASK_TEXT', args.task_text)
     rclpy.init()
     node = rclpy.create_node('collector_dagger_attachment_' + str(os.getpid()))

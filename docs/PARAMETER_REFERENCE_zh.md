@@ -21,7 +21,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `COLLECTOR_MODE` | `keyboard*` | keyboard / vr / subtask / dagger。未指定时才按旧 VR_CONTROL/SUBTASKS_JSON 推断。 | · |
 | `TASK_NAME` | `mango_pick*` | 帮助中的名字表示第一个位置参数（单一目录名），不是能用 export 设置的变量。DAgger 必填。 | `--task-name` |
 | `TASK_TEXT` | `auto` | 写入每条的自然语言指令。优先于第二位置参数，再回退目录名；同目录可按 episode 换总任务。 | `--task-name` |
-| `OUTPUT_BASE_DIR` | `/home/ubuntu/nas14` | 实际路径为此目录 / 位置参数 / dataset；logs 在 dataset 同级。新机必填真实数据盘。 | · |
+| `OUTPUT_BASE_DIR` | 机器人上的 `$HOME/collector_data` | 不需要 NAS；显式环境/站点路径优先。输出为 `<父目录>/<任务目录>/dataset`，`logs/` 与 `dataset/` 同级。禁止使用原厂配置目录。 | · |
 | `SUBTASKS_JSON` | `[]` | 有序 JSON 字符串数组；显式 subtask 必须非空，其他显式模式不可携带非空计划。 | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | 实际机身编号；普通启动器读主机名的数字后缀，无后缀回退 283，DAgger 自身回退 300；新机务必显式填写。 | · |
 | `ROBOT_TYPE` | `autolife_s1*` | 数据集标签，S3 设 autolife_s3；不会改写运动学或消息。DAgger 还根据 profile 校验型号。 | `--robot-type` |

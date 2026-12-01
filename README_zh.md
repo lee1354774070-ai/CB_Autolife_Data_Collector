@@ -16,7 +16,9 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-已有电脑仓库不用再 clone，在仓库内先运行 `git pull --ff-only`。输入机器人地址；普通帐号 `ubuntu`、端口 `22` 不用填。向导核实身份后自动探测配置；不确定型号或数据盘才询问。没有挂载 NAS 时不会在系统盘假建一个 NAS。最后输入预览显示的 `主机名/编号` 确认。`--shell` 让你验证成功后在**同一个终端**继续做静止验收。
+已有电脑仓库先 `git pull --ff-only`。输入机器人当前地址，默认帐号 `ubuntu`、端口 `22`。**新机器人选 `install`；已部署机器人更新代码选 `upgrade`；仅换电脑或网络选 `connect`。** 不需要分别声明电脑或网络是不是新的。
+
+**新机默认存在机器人本机，不需要 NAS。** 向导先检查 `$HOME/collector_data`（`ubuntu` 帐号为 `/home/ubuntu/collector_data`），显示实际分区和可用空间。核对后输入 `主机名/编号`：已有目录复用，没有则先建目录，再安装环境。原厂配置目录（如 `autolife_config_v3`）不能保存采集数据。即使只发现一块其他可写分区也不会自动选它。老机升级沿用原站点数据路径，不迁移数据。
 
 [每一步怎么填](docs/NEW_ROBOT_DEPLOYMENT_zh.md#wizard) · [新机器人](docs/NEW_ROBOT_DEPLOYMENT_zh.md#new-robot) · [老机升级](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot) · [换电脑或网络，仅恢复 SSH](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-access) · [部署后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md#after-install)。
 
@@ -127,7 +129,7 @@ EEF纠错训练需单独核实和标注来源。混合state/action、四元数�
 | `COLLECTOR_MODE` | 无旧参数时为 `keyboard` | 显式选择 `keyboard / vr / subtask / dagger`。推荐每次写出，不依赖旧开关自动推断。 |
 | `task_name` | 普通模式 `mango_pick`；DAgger必填 | 脚本后的第一个位置参数，决定任务目录名和 `local/<task_name>` repo-id。建议只用字母、数字、下划线，不放斜杠。 |
 | `TASK_TEXT` | 第二个位置参数，否则为 `task_name` | 写入数据的自然语言总任务。设置该环境变量时优先使用它，含空格的文本加引号。不是保存目录名。 |
-| `OUTPUT_BASE_DIR` | `/home/ubuntu/nas14` | 数据父目录，实际输出为 `<OUTPUT_BASE_DIR>/<task_name>/dataset`，日志在同级 `logs/`。目录叫 nas 不代表已经挂载网络存储。 |
+| `OUTPUT_BASE_DIR` | `$HOME/collector_data` | 机器人本地数据父目录；显式站点配置优先。数据在 `<OUTPUT_BASE_DIR>/<task_name>/dataset`，日志在同级 `logs/`。不要选原厂配置分区。 |
 | `SUBTASKS_JSON` | `[]` | 有序子任务文本数组，例如 `'["右手拿起毛巾","双手交接","左手放下"]'`。显式 `subtask` 模式必填非空数组，其他显式模式不能携带非空计划。 |
 | `VR_CONTROL` | 旧入口默认0 | 旧版兼容开关。指定 `COLLECTOR_MODE` 后不必再设置；冲突时启动器会拒绝运行。 |
 
@@ -296,7 +298,7 @@ DAgger在未显式设置时使用 `WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0 W
 `WITH_DEPTH=1` 只增加录制深度，当前模型仍只接收RGB。
 
 **便捷脚本与统一入口默认值不同：** `start_dagger.sh` 预设Thor地址、
-`OUTPUT_BASE_DIR=/home/ubuntu/nas/dagger`、`WITH_DEPTH=1` 和 `TASK_TEXT='Pick the laundry bag.'`；
+`OUTPUT_BASE_DIR="$HOME/collector_data"`、`WITH_DEPTH=1` 和 `TASK_TEXT='Pick the laundry bag.'`；
 同时固定21维组合。默认仍不允许硬件发布。可覆盖的环境变量以该脚本为准，
 不要把它的预设误认为其他三种模式的默认值。
 
@@ -521,7 +523,7 @@ export WITH_EEF_STATE=0 WITH_EEF_ACTION=0
 export DAGGER_SERVER_URL=http://192.168.8.224:8777
 export DAGGER_TOKEN_FILE=/home/ubuntu/.config/autolife_hg_dagger/groot_server.token
 export DAGGER_DEPENDENCY_ROOT=/home/ubuntu/CB_Autolife_Data_Collector/teleop_snapshot
-export DAGGER_WEB_PORT=8447 OUTPUT_BASE_DIR=/home/ubuntu/nas/dagger
+export DAGGER_WEB_PORT=8447
 export TASK_TEXT='Pick the laundry bag.'
 
 DAGGER_PUBLISH=0 bash start_lerobot_official_collect.sh dagger_check --check
@@ -580,7 +582,7 @@ DAgger退出丢弃未确认条目，要保留须先成功/失败保存并等待�
 
 ```bash
 COLLECTOR_MODE=dagger DAGGER_BACKEND=attach \
-DAGGER_PUBLISH=1 WITH_DEPTH=0 OUTPUT_BASE_DIR=/home/ubuntu/nas/dagger \
+DAGGER_PUBLISH=1 WITH_DEPTH=0 \
 TASK_TEXT='Pick the laundry bag.' \
 bash start_lerobot_official_collect.sh dagger_live --check
 ```
@@ -696,10 +698,11 @@ python extract_first_frames.py --help
 
 ```bash
 PY=/home/ubuntu/miniconda3/envs/lerobot/bin/python
-SRC=/home/ubuntu/nas14/towel_joint_eef/dataset
-"$PY" convert_dataset.py "$SRC" /home/ubuntu/nas14/export_joint --state joint --action joint
-"$PY" convert_dataset.py "$SRC" /home/ubuntu/nas14/export_eef --state eef --action eef
-"$PY" convert_dataset.py "$SRC" /home/ubuntu/nas14/export_mixed --state joint --action eef+gripper
+DATA_PARENT="${OUTPUT_BASE_DIR:-$HOME/collector_data}"
+SRC="$DATA_PARENT/towel_joint_eef/dataset"
+"$PY" convert_dataset.py "$SRC" "$DATA_PARENT/export_joint" --state joint --action joint
+"$PY" convert_dataset.py "$SRC" "$DATA_PARENT/export_eef" --state eef --action eef
+"$PY" convert_dataset.py "$SRC" "$DATA_PARENT/export_mixed" --state joint --action eef+gripper
 ```
 
 state/action分别选择 `joint | eef | eef+gripper | all`：

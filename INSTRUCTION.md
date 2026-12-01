@@ -5,6 +5,7 @@ See [README](README.md) for usage and parameters, [中文](INSTRUCTION_zh.md) fo
 ## Ownership and Modules
 
 - Launcher/config modules validate modes, environment, session ownership and correlated commands.
+- `recording_paths.py` checks destinations at deployment and recorder startup. The local default is `$HOME/collector_data`; a writable mount is not proof that it is intended for data. Factory configuration roots, their descendants and mount aliases are rejected before opening a writer. This is not a per-frame check.
 - record_lerobot_official.py owns ROS sampling, FIFO alignment, episode state and publication coordination.
 - robot_schema.py/eef_schema.py own joint order, physical mapping, pose units, interpolation and schema checks.
 - shm_camera.py/jpeg_decoding.py/time_sync.py own consistent SHM snapshots, decoding and alignment.

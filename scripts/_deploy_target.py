@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 
+from recording_paths import guard_recording_paths, mounts
+
 
 REPO = "CB_Autolife_Data_Collector"
 ORIGIN = "https://github.com/lee1354774070-ai/CB_Autolife_Data_Collector.git"
@@ -196,16 +198,10 @@ print(json.dumps(dict(py312=sys.version_info[:2]==(3,12),
     return result
 
 
-def mounts(path=None):
-    cmd = ["findmnt", "--json", "--list", "-o", "TARGET,SOURCE,FSTYPE,MAJ:MIN,ID"]
-    if path is not None:
-        cmd += ["-T", str(path)]
-    return json.loads(output(*cmd))["filesystems"]
-
-
-def storage(value, home, *, allow_create=False):
+def storage(value, home, *, allow_create=False, home_only=False, table=None):
     """Inspect the containing mount without creating a directory or confusing a mount name with a mount."""
     data = absolute(value)
+    guard_recording_paths(data, table=mounts() if table is None else table)
     require(data == data.resolve(), "请使用无符号链接和 .. 的实际路径 / Use the canonical path without symlinks or '..'.")
     require(not data.is_relative_to(home / REPO), "数据不能放在代码目录 / Do not put collection data inside the checkout.")
     require(data not in (home, Path("/")) and not any(p.startswith(".") for p in data.parts)
@@ -213,23 +209,32 @@ def storage(value, home, *, allow_create=False):
                  ("/dev", "/proc", "/sys", "/etc", "/run", "/usr", "/boot", "/tmp", "/var"))),
             "请选择专用数据目录 / Choose a dedicated persistent data directory.")
     create = not data.exists()
-    anchor = data.parent if create else data
     require(not create or allow_create, "目录不存在 / Data parent must already exist.")
+    anchor = data
+    while not anchor.exists():
+        anchor = anchor.parent
     require(anchor.is_dir() and os.access(anchor, os.W_OK | os.X_OK),
             "父目录不存在或不可写 / Directory must already exist and be writable (no sudo).")
     disk = mounts(anchor)[0]
     require(disk["fstype"] not in ("tmpfs","ramfs","squashfs","autofs","proc","sysfs","devtmpfs")
             and not os.statvfs(anchor).f_flag & os.ST_RDONLY, "临时或只读文件系统 / Temporary or read-only filesystem.")
-    local = disk["maj:min"] == mounts("/")[0]["maj:min"] or disk["target"] in ("/", "/home", str(home))
+    home_mount = mounts(home)[0]
+    local = disk["maj:min"] in {mounts("/")[0]["maj:min"], home_mount["maj:min"]}
+    if home_only:
+        require(data == home / "collector_data" and disk == home_mount and
+                disk["fstype"] in {"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "zfs", "bcachefs"},
+                "默认目录不在可核实的本地主目录分区，请明确选择本地存储 / "
+                "Default path is not on a verified local home filesystem; explicitly choose recording storage.")
     mount_name = any(re.fullmatch(r"nas(?:[0-9_-].*)?", part.lower()) for part in data.parts)
     require(not (local and (mount_name or data.is_relative_to(Path("/mnt")) or data.is_relative_to(Path("/media")))),
             "疑似数据盘未挂载，不在系统盘使用此路径 / Possible missing mount; refusing to use this path on the system disk.")
-    return dict(path=str(data), mount=disk, local=local, create=create)
+    return dict(path=str(data), mount=disk, local=local, create=create, anchor=str(anchor))
 
 
 def disk_choices(home):
     choices = []
-    for mount in mounts():
+    table = mounts()
+    for mount in table:
         anchor = Path(mount["target"])
         traditional = any(anchor.is_relative_to(Path(p)) for p in ("/mnt", "/media", "/srv", "/data")) or anchor.is_relative_to(home)
         network = mount["fstype"] in {"nfs", "nfs4", "cifs", "smb3", "ceph", "fuse.sshfs"}
@@ -238,7 +243,7 @@ def disk_choices(home):
         if anchor.is_relative_to(Path("/home")) and not anchor.is_relative_to(home):
             continue
         try:
-            choice = storage(str(anchor), home)
+            choice = storage(str(anchor), home, table=table)
             if not choice["local"] and choice["mount"]["id"] == mount["id"]:
                 choices.append(dict(choice, free_gib=shutil.disk_usage(anchor).free // 1024**3))
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -252,7 +257,7 @@ def discover(req):
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
     paths = [saved.get("ROBOT_PY"), saved.get("LEROBOT_PY"),
              *(str(base/"envs"/n/"bin/python") for n in names if n in host["envs"]), "/usr/bin/python3"]
-    return dict(host, factory=factory_settings(), disks=disk_choices(Path(host["home"])),
+    return dict(host, factory=factory_settings(),
                 interpreters=[probe_python(x) for x in dict.fromkeys(paths) if x])
 
 
@@ -271,7 +276,10 @@ def plan(req):
     require(req["backend"] in ("auto", "nvjpeg", "cpu") and req["camera"] in ("auto", "shm", "alshm", "ros"), "未知后端或图像源 / Unknown backend/source.")
     home, data = Path(host["home"]), absolute(req["data"])
     dest = home / REPO
-    disk = storage(str(data), home, allow_create=req.get("create_data") is True and not host["site"].get("OUTPUT_BASE_DIR"))
+    saved_data = host["site"].get("OUTPUT_BASE_DIR")
+    home_only = req.get("home_only") is True
+    can_create = not saved_data or (home_only and saved_data == str(home / "collector_data"))
+    disk = storage(str(data), home, allow_create=req.get("create_data") is True and can_create, home_only=home_only)
     require(not data.is_relative_to(Path(host["base"])), "请勿保存到 Conda 安装目录 / Do not store data inside Conda.")
     require(not disk["local"] or req.get("allow_local") is True, "系统盘须明确同意 / System disk requires explicit consent.")
     require(not req.get("storage_expected") or req["storage_expected"] == disk, "数据盘有变 / Data mount changed since selection.")
@@ -403,26 +411,38 @@ def apply_release(req, approved, stream):
             shutil.copyfileobj(stream, out, length=1024*1024)
         old, sha = state["old"], req["sha"]
         check_candidate(candidate, bundle, sha, old)
-        idle(Path(req["data"]))
-        qualify(candidate, req, state)
-        idle(Path(req["data"]))
-        require(checkout(dest) == old, "校验过程中代码发生变化，未启用 / Checkout changed during validation; not activating.")
         disk = state["storage"]
         path = Path(disk["path"])
-        require(storage(str(path), home, allow_create=disk["create"]) == disk,
-                "数据盘发生变化，未启用新版本 / Data mount changed during validation.")
+        idle(path)
+        require(storage(str(path), home, allow_create=disk["create"], home_only=req.get("home_only", False)) == disk,
+                "数据盘发生变化，未创建目录 / Data mount changed before directory setup.")
+        ready = dict(disk, create=False, anchor=str(path))
         if disk["create"]:
-            # Hold the approved parent open across mkdir; a disappearing mount must
-            # not turn the same path string into a directory on the underlying OS disk.
-            parent = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            # Create only the approved missing suffix, anchored to a verified open
+            # directory. Never follow a new symlink or remove pre-existing data.
+            anchor = Path(disk["anchor"])
+            flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+            parent = os.open(anchor, flags)
             try:
-                dev = os.fstat(parent).st_dev
-                require(f"{os.major(dev)}:{os.minor(dev)}" == disk["mount"]["maj:min"]
-                        and os.path.samestat(os.fstat(parent), path.parent.stat()), "数据盘已改变 / Data parent changed.")
-                os.mkdir(path.name, mode=0o700, dir_fd=parent)
+                for leaf in path.relative_to(anchor).parts:
+                    dev = os.fstat(parent).st_dev
+                    require(f"{os.major(dev)}:{os.minor(dev)}" == disk["mount"]["maj:min"]
+                            and os.path.samestat(os.fstat(parent), anchor.stat()) and mounts(anchor)[0] == disk["mount"],
+                            "数据盘已改变 / Data parent changed.")
+                    os.mkdir(leaf, mode=0o700, dir_fd=parent)
+                    child = os.open(leaf, flags, dir_fd=parent)
+                    os.close(parent)
+                    parent = child
+                    anchor = anchor / leaf
             finally:
                 os.close(parent)
-            require(storage(str(path), home) == dict(disk, create=False), "新建目录的挂载发生变化 / New directory mount changed.")
+            require(storage(str(path), home) == ready, "新建目录的挂载发生变化 / New directory mount changed.")
+        print("数据目录就绪 / Data directory ready:", path, flush=True)
+        qualify(candidate, req, state)
+        idle(path)
+        require(checkout(dest) == old, "校验过程中代码发生变化，未启用 / Checkout changed during validation; not activating.")
+        require(path.is_dir() and storage(str(path), home, home_only=req.get("home_only", False)) == ready,
+                "数据盘发生变化，未启用新版本 / Data mount changed during validation.")
         with site_guard(settings, state["settings"], state["site_digest"]):
             if old is None:
                 subprocess.run(["mv", "-nT", "--", candidate, dest], check=True)
@@ -466,9 +486,9 @@ def main():
         print(json.dumps(disk_choices(Path.home())))
     elif phase == "storage":
         try:
-            disk = storage(req["path"], Path.home(), allow_create=req.get("create", False))
+            disk = storage(req["path"], Path.home(), allow_create=req.get("create", False), home_only=req.get("home_only", False))
             require(not Path(disk["path"]).is_relative_to(absolute(req["base"])), "不能写入 Conda / Do not store data inside Conda.")
-            print(json.dumps({"disk": disk}))
+            print(json.dumps({"disk": disk, "free_gib": shutil.disk_usage(disk["anchor"]).free // 1024**3}))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             print(json.dumps({"error": str(exc)}))
     elif phase == "python":

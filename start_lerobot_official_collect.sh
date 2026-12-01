@@ -88,21 +88,22 @@ if [[ "${TASK_NAME}" = "." || "${TASK_NAME}" = ".." || "${TASK_NAME}" = */* || "
     echo "ERROR: task_name must be one directory name, not a path or option." >&2
     exit 2
 fi
+OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-${HOME}/collector_data}"
+BASE_DIR="${OUTPUT_BASE_DIR}/${TASK_NAME}"
+DATASET_ROOT="${BASE_DIR}/dataset"
+LOG_DIR="${BASE_DIR}/logs"
+python3 "${SCRIPT_DIR}/recording_paths.py" "${BASE_DIR}" "${DATASET_ROOT}" "${LOG_DIR}"
 # Own camera switching for the entire session, including graceful recorder cleanup.
 if [[ -f "${HOME}/.config/autolife_collector/camera_session.json" && "${COLLECTOR_CAMERA_SESSION_ACTIVE:-0}" != "1" ]]; then
     exec /usr/bin/python3 "${SCRIPT_DIR}/camera_session.py" run -- bash "${BASH_SOURCE[0]}" "$@"
 fi
 TASK_TEXT="${TASK_TEXT:-${2:-${TASK_NAME}}}"
-OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-/home/ubuntu/nas14}"
-BASE_DIR="${OUTPUT_BASE_DIR}/${TASK_NAME}"
-DATASET_ROOT="${BASE_DIR}/dataset"
 PIDFILE="${BASE_DIR}/.official_recording_pids"
 CURRENT_OUTPUT="${BASE_DIR}/.current_output"
 CONTROL_FIFO="${BASE_DIR}/.official_recording_control"
 STATUS_FILE="${BASE_DIR}/.official_recording_status.json"
 STATE_READY_FILE="${BASE_DIR}/.official_recorder_state_ready.json"
 EPISODE_EVENT_FILE="${BASE_DIR}/.official_episode_event.json"
-LOG_DIR="${BASE_DIR}/logs"
 
 ROBOT_PY="${ROBOT_PY:-/home/ubuntu/miniconda3/envs/robot_env/bin/python}"
 LEROBOT_PY="${LEROBOT_PY:-/home/ubuntu/miniconda3/envs/lerobot/bin/python}"

@@ -1,5 +1,7 @@
 # 一键部署 Collector 环境
 
+[English](ENVIRONMENT_SETUP.md)。从电脑部署新机器人、升级老机器人，或只是换了电脑、网络，请先看[单终端部署指南](NEW_ROBOT_DEPLOYMENT_zh.md)。部署向导会处理 SSH 和采集目录；下面的工具只配置 Python 环境，不需要提前单独运行。
+
 在**机器人终端的Collector目录**执行。支持Linux x86_64、ROS 2 Jazzy/Python 3.12，需要已安装Conda和系统ROS；不适用于Thor/Jetson ARM。
 
 ```bash

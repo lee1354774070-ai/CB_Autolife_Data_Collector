@@ -21,10 +21,12 @@ from dagger.inference_options import TASKS, PHASES, selected_phase
 from dagger.task_reset import pose_choices, task_pose
 from gui.checkpoint_panel import CheckpointDialog
 from gui.dagger_counts import collection_counts, describe_counts
+from recording_paths import data_root, guard_recording_paths
 LOGS = Path.home() / '.local/state/collector-compatible-dagger'
-DATA_ROOT = Path(os.environ.get('OUTPUT_BASE_DIR', '/home/ubuntu/nas14'))
+DATA_ROOT = data_root(os.environ)
 
 def reserve_task(root, remark, now=None):
+    guard_recording_paths(root)
     remark = remark.strip().lstrip('_')
     if remark and (not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_-]{0,95}', remark)):
         raise ValueError('备注可留空；填写时请用1–96位英文字母、数字、下划线或连字符')

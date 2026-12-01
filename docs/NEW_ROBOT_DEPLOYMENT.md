@@ -2,7 +2,7 @@
 
 [简体中文](NEW_ROBOT_DEPLOYMENT_zh.md) · [Operating the installed Collector](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md)
 
-Use **one terminal on the workstation**. You do not have to log in separately, know your public key, activate Conda, or look up a helper Python path. These instructions work across different addresses, accounts and trusted networks. The robot must be reachable by SSH and already have a supported factory image: non-root account, x86-64 Linux, ROS 2 Jazzy, Git, Conda and its vendor drivers/SDK. You need approved storage and, when creating an environment, access to its package sources. The wizard does not reimage robots, start services, guess credentials or mount an unknown NAS.
+Use **one terminal on the workstation**. No separate robot login, pre-existing public key or NAS is required. Only the workstation needs access to this GitHub repository. Use a reachable, vendor-provisioned x86-64 Linux robot with a non-root SSH account, ROS 2 Jazzy, Git, Conda and the relevant vendor drivers/SDK. Creating an environment requires access to its package sources. The wizard does not reimage robots or start robot services.
 
 <a id="wizard"></a>
 ## 1. Prepare the workstation
@@ -56,13 +56,20 @@ python3 scripts/deploy_collector.py --shell
 | Chassis ID / model, **only if unknown** | Hostname `autolife-robot-367` supplies ID `367`, not its model. If asked, read the label and type the number or `s2`/`s3`. Saved site settings and the factory service environment are preferred to guesses. |
 | Camera, ROS domain, recorder Python | Normally type **nothing**. Fresh sites default to camera `auto`; ALSHM/legacy markers are inspected, not a live sample. The saved/factory ROS domain wins; absent evidence the preview says **default 0**. The new recorder environment is named `collector`; codec backend is `auto`, independent of the name. Existing qualified environments are checked, not overwritten. |
 | Conda / clone source / helper Python, **only if unresolved** | The wizard checks standard Conda locations and imports in candidate interpreters (including `robot_env_v3`). For ALSHM, a new environment needs a Python 3.12 Conda prefix with the actual vendor camera SDK; supply a known prefix/name or `q`, not a guessed path. For helper, enter a Python executable or `-` for keyboard/direct cameras only. A missing Conda prompt accepts the absolute **conda executable**, `shell` to inspect here, or `q` to stop. No vendor environment is written. |
-| Data parent, **only if needed** | One separate writable mount can be selected automatically; verify its **source and mount point** in the final plan. If multiple, type the listed number or an absolute robot path. `r` rescans; `shell` opens a robot shell here for site-approved mount maintenance (type `exit` to return). A wrong/absent path returns to this menu **without logging in again**. |
-| No data mount / proposed home storage | For NAS, **do not type `local`**. Restore the approved mount; do not create a directory that merely looks like NAS. For intentional local recording, type `local` after reading the disk warning; this explicitly selects `$HOME/collector_data` without asking twice. A custom local path also needs consent. Only one missing leaf under a writable parent may be created, after approval. |
+| Recording directory (new robot) | Normally type nothing. First the wizard checks `$HOME/collector_data` on the robot. Read the filesystem, free GiB and whether the directory will be **reused or created**. The default must be on the robot's verified local home filesystem, not a different or network mount. Use `edit` at the preview for a different path. |
+| Manual storage selection | Type `local` for that home directory, an absolute robot path, or the number of a volume whose purpose you have confirmed. A writable mount is not automatically approved, even when it is the only candidate. `r` rescans; `shell` then `exit` lets you inspect and return here; `q` cancels. Factory configuration directories and their aliases cannot be selected. |
 | Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. Type the exact displayed token, e.g. `autolife-robot-367/367`. `edit` revises settings in the same session; Enter cancels without enrolling a key, installing packages or activating code. |
 | `Enter passphrase…` (missing or encrypted workstation key) | This is for the **local private key**, not the robot password. Follow workstation policy; new passphrases are entered twice. The wizard sends only the public half, avoids duplicates, then proves a fresh key-only login. No private key or robot password is uploaded/stored by the wizard. |
 | `VERIFIED` | Environment and synthetic LeRobot write/read checks passed. With `--shell` you are now on the robot in **this terminal**. Continue at [acceptance](#after-install); type `exit` to return to the workstation. |
 
-**Example for the 367 error:** if `/home/ubuntu/nas` is missing or is actually on the system disk, do **not** run `mkdir ~/nas`. Select the real mount, type `shell` then `findmnt -o TARGET,SOURCE,FSTYPE` to inspect it, or explicitly opt into local recording. A service account cannot conjure a NAS export, a route or permission: obtain the site-approved details before mounting. The wizard does not run sudo for you.
+**Robot 367 example (local storage):** with login `ubuntu`, the preview should show `Data: /home/ubuntu/collector_data`, not `/home/ubuntu/autolife_config_v3`. On 367 the latter was shown as `/dev/nvme0n1p4`, `ext4`: writable does not mean it is for datasets. You need not create a `nas` directory. If an old wizard is still showing that plan, **press Enter to cancel**, then on the workstation run:
+
+```bash
+git pull --ff-only
+python3 scripts/deploy_collector.py --shell
+```
+
+After final approval, missing directories are created under the verified writable parent **before** checking/installing the environment; existing files are left in place. A later installation failure can leave the approved empty directories for the next attempt; it does not activate an unverified release. Inspect disk use periodically, since local recordings may share space with the OS.
 
 <a id="existing-robot"></a>
 ## 2B. Existing robot: upgrade
@@ -73,7 +80,7 @@ First let the operator finish the recording, background save and controller sess
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-Enter the current address; verify the old → new Git revision and the existing data path. Upgrades preserve site settings, existing environment and datasets. A missing recorded mount must be restored, not replaced. Active collection, dirty or divergent robot history, incomplete environment or changed target block activation. Nothing is killed. Re-running the same revision rechecks it. Without `--mode`, an existing checkout offers `connect` (default) or `upgrade`: explicitly choose `upgrade` to update code.
+Verify the old and new commit and the **original data path**. Upgrades do not relocate data or overwrite `site.env`. If a legacy install has no recorded data path, explicitly choose the old path to continue it, or `local` to start using home storage. If the old release relied on an implicit `nas14` path, set `OUTPUT_BASE_DIR` to that actual existing directory before resuming. The standard local `collector_data` directory can be recreated after approval; other missing configured volumes must be restored rather than invented. Active collection, dirty/divergent code, incomplete environment or a changed target blocks activation. Without `--mode`, an existing checkout defaults to `connect`; select `upgrade` to update.
 
 <a id="existing-access"></a>
 ## 2C. New workstation or new network: access only

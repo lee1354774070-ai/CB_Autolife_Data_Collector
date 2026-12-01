@@ -35,7 +35,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 | `COLLECT_FPS`、`SYNC_REFERENCE_CAMERA`、`MAX_SYNC_DELTA_SEC` | 30 FPS，通常 `hand_left`，0.03 秒 | 前者是数据率，不是相机驱动帧率。其他相机仍需匹配，关节按参考帧时刻插值。不要通过调大误差来掩盖停流。 |
 | `IMAGE_SOURCE`、`JPEG_DECODER`、`VIDEO_ACCELERATOR` | 普通相机自动探测；`auto`；`cpu` | 老接口用 `shm`，SDK 3.x 用 `alshm`；采集中 JPEG 解码和保存 MP4 的视频编码是两件事。按实际后端验证，不因装了 GPU 环境就认定都在 GPU。 |
 | `ALLOW_JPEG_FRAME_FILL` | 0（严格） | 1 只允许一条 episode 中一次非参考 RGB 坏 JPEG 按规则取同路真实前帧，时间差不超过40 ms，位置和带符号时间差写入标注。不是任意缺帧修复；不改变其他路的 30 ms 同步窗。 |
-| `OUTPUT_BASE_DIR`、`BACKGROUND_SAVE` | 显式选真实数据盘；后台保存默认1 | `save_queued` 是入队，不是落盘；交班/关机前等保存和退出完成。 |
+| `OUTPUT_BASE_DIR`、`BACKGROUND_SAVE` | 默认本机 `$HOME/collector_data`；后台保存默认 1 | 核对实际路径与可用空间；续采旧数据显式沿用原路径。`save_queued` 仅表示入队，交班或关机前等保存完成。 |
 | `VR_SPEECH`、`VR_START_DELAY_SEC` | 1、3 秒 | 原厂 VR 辅助走机器人 TTS，开始倒计时可取消。电脑语音是管理网页功能，不是头显显示。 |
 
 开录前决定采样率、关节、相机、action 来源、额外传感器和标注。改变字段、维度、FPS 或来源时换新目录；不要向旧数据里混写不同结构。先用默认严格同步做验收。

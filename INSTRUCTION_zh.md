@@ -1,12 +1,13 @@
 # Collector 实现说明
 
-使用方法、完整参数和四种模式示例见 [README](README.md)；[English](INSTRUCTION.md)。
+使用方法、完整参数和四种模式示例见 [中文 README](README_zh.md)；[English](INSTRUCTION.md)。
 
 ## 模块边界
 
 | 模块 | 职责 |
 |---|---|
 | start_lerobot_official_collect.sh / collector_modes.py | 参数检查、模式分派、会话锁、子进程和键盘 |
+| recording_paths.py | 部署与录制启动前验证存储路径。默认本机 `$HOME/collector_data`，可写挂载不等于数据盘；拒绝原厂配置目录、子目录及其挂载别名，不增加逐帧开销。 |
 | recorder_config.py / launcher_help.py / cli_help.py | 配置及全量、单参数帮助，避免重复定义 |
 | record_lerobot_official.py | ROS采样、FIFO同步、录制状态机和保存协调 |
 | robot_schema.py / eef_schema.py | 关节映射、末端位姿、单位、插值和schema |

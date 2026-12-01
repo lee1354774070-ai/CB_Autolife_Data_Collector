@@ -35,7 +35,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | 30 FPS, normally `hand_left`, 0.03 s | Dataset rate, not a driver setting. Peer cameras must match; joints are interpolated at the anchor timestamp. Do not mask a stalled stream by widening tolerance. |
 | `IMAGE_SOURCE`, `JPEG_DECODER`, `VIDEO_ACCELERATOR` | Factory camera auto-detection; `auto`; `cpu` | Legacy SHM uses `shm`; SDK 3.x uses `alshm`. Capture-time JPEG decode and save-time MP4 encoding are independent. Verify the selected backends. |
 | `ALLOW_JPEG_FRAME_FILL` | 0 (strict) | 1 permits at most one isolated bad non-reference RGB JPEG to use a genuine preceding image from the same camera within 40 ms. Index and signed delta are audited. Not a generic dropped-frame repair; normal 30 ms matching guards remain. |
-| `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Choose verified storage; background save defaults to 1 | A `save_queued` receipt is not a durable commit. Wait for final save/exit before handoff or shutdown. |
+| `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Local `$HOME/collector_data` unless explicitly configured; background save defaults to 1 | Check the actual path and free space. For old data explicitly reuse the original parent. `save_queued` is not a durable commit; wait for final save/exit. |
 | `VR_SPEECH`, `VR_START_DELAY_SEC` | 1, 3 s | Factory button helper uses robot TTS; the start countdown can be cancelled. Workstation speech is a management-page feature, not a headset display. |
 
 Choose sampling rate, joint/camera layout, action source, additional sensors and annotation schema before starting. Use a new directory for different fields, dimensions, FPS or action semantics. Commission with strict sync first.

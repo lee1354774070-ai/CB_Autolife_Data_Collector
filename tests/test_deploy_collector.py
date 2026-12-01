@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import _deploy_target as target
 from scripts import deploy_collector as wizard
@@ -223,10 +223,11 @@ class ReleaseTests(unittest.TestCase):
             if stage == 'presence': return self.dest.exists()
             if stage == 'inspect':
                 return dict(target.inspect_host(payload), factory={'ROBOT_TYPE':'autolife_s3','ROS_DOMAIN_ID':'13'},
-                            disks=[], interpreters=[])
+                            interpreters=[])
             if stage == 'storage':
                 try:
-                    return {'disk':target.storage(payload['path'], self.home, allow_create=payload['create'])}
+                    return {'disk':target.storage(payload['path'], self.home, allow_create=payload['create'],
+                                                  home_only=payload['home_only'])}
                 except ValueError as exc:
                     return {'error':str(exc)}
             if stage == 'plan': return target.plan(payload)
@@ -261,8 +262,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
         self.assertFalse(any('型号' in p or 'ROS 域' in p or '采集环境名' in p for p in prompts))
         self.assertEqual(target.site(self.config)[0]['ROS_DOMAIN_ID'], '13')
+        self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(self.home/'collector_data'))
+        self.assertFalse(any('数据父目录' in p for p in prompts))
 
-    def test_unmounted_nas_and_explicit_home_storage_with_deferred_creation(self):
+    def test_unmounted_nas_and_home_directory_created_only_after_approval_before_setup(self):
         with self.assertRaisesRegex(ValueError, 'missing mount'):
             target.storage(str(self.home/'nas'), self.home, allow_create=True)
         (self.home/'nas').mkdir()
@@ -281,7 +284,10 @@ class ReleaseTests(unittest.TestCase):
         (self.home/'fail-probe').touch()
         with self.assertRaises(subprocess.CalledProcessError):
             target.apply_release(req, receipt, self.bundle())
-        self.assertFalse(path.exists())
+        self.assertTrue(path.is_dir())
+        self.assertEqual(list(path.iterdir()), [])
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.dest.exists())
         (self.home/'fail-probe').unlink()
         self.apply(req)
         self.assertTrue(path.is_dir())
@@ -299,7 +305,7 @@ class ReleaseTests(unittest.TestCase):
                 return {'error':str(exc)}
         conn.worker.side_effect = worker
         with patch('builtins.input',side_effect=[str(self.home/'nas'),'shell','r','local']), redirect_stdout(io.StringIO()):
-            settings = wizard.select_storage(conn,{},host,False)
+            settings = wizard.select_storage(conn,{},host,True)
         conn.shell.assert_called_once_with()
         self.assertEqual(settings['data'],str(self.home/'collector_data'))
         self.assertTrue(settings['allow_local'])
@@ -311,9 +317,9 @@ class ReleaseTests(unittest.TestCase):
     def test_proven_sdk_clone_and_helper_need_no_technical_prompts(self):
         from unittest.mock import Mock
         prefix = self.home/'conda/envs/robot_env_v3'
-        data = dict(path=str(self.data), local=False, create=False, mount={'target':'/data'})
+        data = dict(path=str(self.home/'collector_data'), local=True, create=True, mount={'target':'/'})
         host = dict(home=str(self.home),base=str(self.home/'conda'),site={},site_digest=None,
-                    envs=['robot_env_v3'], disks=[data], alshm=True, legacy=False,
+                    envs=['robot_env_v3'], alshm=True, legacy=False,
                     factory={'ROBOT_TYPE':'autolife_s3'}, interpreters=[
                         dict(path=str(prefix/'bin/python'), py312=True, sdk=True, helper=True, cloneable=True)])
         conn = Mock()
@@ -323,11 +329,14 @@ class ReleaseTests(unittest.TestCase):
             wizard.settings(conn,req,host,False)
         self.assertEqual((req['clone'],req['helper'],req['domain']),(str(prefix),str(prefix/'bin/python'),'0'))
         self.assertTrue(req['expect_sdk'])
-        self.assertFalse(req['allow_local'])
+        self.assertTrue(req['home_only'] and req['allow_local'])
         self.assertEqual(conn.worker.call_count,1)
+        self.assertEqual(conn.worker.call_args.args[1]['path'], data['path'])
 
     def test_mount_replaced_during_qualification_blocks_code_site_and_data_creation(self):
-        path = self.home/'collector_data'
+        volume = self.home/'approved-volume'
+        volume.mkdir()
+        path = volume/'team'/'collector_data'
         req = dict(self.req,data=str(path),create_data=True)
         approved = target.plan(req)
         original, changed = target.mounts, False
@@ -336,11 +345,15 @@ class ReleaseTests(unittest.TestCase):
             return [dict(row,id=987654321) for row in rows] if changed else rows
         def swap(*_):
             nonlocal changed
+            self.assertTrue(path.is_dir())  # On the approved volume, before environment setup.
+            volume.rename(self.home/'unmounted-volume')
+            volume.mkdir()
             changed = True
         with patch.object(target,'mounts',side_effect=mounts), patch.object(target,'qualify',side_effect=swap):
             with self.assertRaisesRegex(ValueError, 'mount changed'):
                 target.apply_release(req, approved, self.bundle())
         self.assertFalse(path.exists())
+        self.assertTrue((self.home/'unmounted-volume/team/collector_data').is_dir())
         self.assertFalse(self.config.exists())
         self.assertFalse(self.dest.exists())
 

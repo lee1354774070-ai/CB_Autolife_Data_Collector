@@ -15,7 +15,7 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-Already cloned? Run `git pull --ff-only` inside your checkout instead of cloning again. Enter the robot address, e.g. `192.168.48.177` (example only), or `operator@robot.example:2222`. The default login is `ubuntu`, port `22`. Verify the host fingerprint, enter the SSH password **only if OpenSSH asks**, then review the detected robot, environment and **actual mounted filesystem**. The wizard asks about missing or ambiguous settings. It does not silently write datasets to the system disk. Type the displayed `hostname/ID` to approve. The private key stays on your workstation.
+Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's current address. The default login is `ubuntu`, port `22`. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. There is no “new computer” or “new network” questionnaire: choose the route according to the robot's installation, as below.
 
 | Situation | Workstation command from this repository |
 |---|---|
@@ -24,7 +24,9 @@ Already cloned? Run `git pull --ff-only` inside your checkout instead of cloning
 | [New workstation or IP; do not change the collector](docs/NEW_ROBOT_DEPLOYMENT.md#existing-access) | `python3 scripts/deploy_collector.py --mode connect --shell` |
 | Preview without connecting or writing anything | `python3 scripts/deploy_collector.py --dry-run` |
 
-The install/upgrade moves only a committed revision, checks a new or existing recorder environment and runs a synthetic LeRobot write/read test. A verified SSH connection or synthetic test is **not** proof of live cameras, valid episodes, VR takeover or motion. With `--shell`, complete the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) in the same window.
+**New robots record locally; no NAS is required.** The wizard checks `$HOME/collector_data` on the robot (`/home/ubuntu/collector_data` for `ubuntu`), shows the backing filesystem and free space, and asks for `hostname/ID` to approve. An existing directory is reused; a missing one is created after approval, before environment setup. No unrelated mount is ever chosen automatically. Factory configuration such as `autolife_config_v3` is not a recording destination. On upgrade, keep your original site data path; nothing is migrated.
+
+Install/upgrade sends only the displayed commit and runs a synthetic LeRobot write/read check. It does not prove live cameras, valid episodes, VR or motion. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) in the same terminal.
 
 <a id="parameters"></a>
 <a id="action-modes"></a>
@@ -40,7 +42,7 @@ Set variables **before** `bash start_lerobot_official_collect.sh`. The argument 
 | `WITH_FORCE`, `WITH_TACTILE` | Optional passive hand observations on equipped robots, including DAgger. The tactile event threshold annotates measurements; it does not limit gripper force. |
 | `ACTION_MODE` | Factory modes normally use `status_target`; DAgger uses `joint` commands. Additional recorded observations do not change Thor's inputs or actions. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | Normally 30 FPS, `hand_left` and 0.03 s. Do not loosen synchronization to hide a stalled camera. |
-| `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Use the verified data parent. A queued save is not a durable save; wait for confirmation before shutdown. |
+| `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Defaults to `$HOME/collector_data` on the robot unless explicitly configured. A queued save is not a durable save; wait for confirmation before shutdown. |
 
 In the **robot shell**, after deployment and acceptance:
 

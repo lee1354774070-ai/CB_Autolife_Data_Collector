@@ -46,7 +46,7 @@ NOTES = {
 EXTRA = {
     'TASK_NAME': ('mango_pick', 'First positional argument: one directory name, not a path. Reuse it to resume the same dataset.'),
     'TASK_TEXT': ('second argument or task_name', 'Natural-language instruction per episode. Change this while keeping task_name to collect multiple tasks in one dataset.'),
-    'OUTPUT_BASE_DIR': ('/home/ubuntu/nas14', 'Dataset parent; output is OUTPUT_BASE_DIR/task_name/dataset, with sibling logs/.'),
+    'OUTPUT_BASE_DIR': ('$HOME/collector_data', 'Local data parent by default; no NAS required. An explicit site path wins. Dataset and logs are siblings under task_name/.'),
     'COLLECTOR_MODE': ('keyboard (or inferred legacy VR_CONTROL/SUBTASKS_JSON)', 'keyboard|vr|subtask|dagger. keyboard/vr/subtask use factory teleoperation and status_target; dagger uses joint plus inspected V4/HG dependencies and Thor. DAGGER_PUBLISH=0 by default; no automatic motion.'),
     'VR_CONTROL': (0, 'Legacy VR button switch. Prefer COLLECTOR_MODE. Explicit contradictory mode settings are rejected.'),
     'VR_START_DELAY_SEC': (3, 'VR start countdown, seconds in [0,30]. B/Y cancels it; lost input cancels it.'),
