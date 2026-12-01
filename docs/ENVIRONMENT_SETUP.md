@@ -40,13 +40,11 @@ environment name or absolute prefix.
 
 ## Safety and recovery
 
-Existing environments are never overwritten. `base`, `lerobot`, `robot_env`,
-and `cuda_env` are protected installation targets, but may be checked.
-Concurrent installers for the same target are rejected. A failed installation
-is retained, not deleted. Append `--resume` to the **same original command**
-only for an incomplete environment owned by this installer. If environment
-creation failed before Python was created, choose another name and inspect
-the incomplete directory manually.
+Existing environments are never overwritten. `base`, `lerobot`, `robot_env`, `robot_env_v3` and `cuda_env` may be checked, not used as install targets. Concurrent installers for the same target are rejected.
+
+Clones first use Conda's own offline cache. Only a recognized cache miss allows an interactive `download` / `stop` choice (Enter stops). Explicitly offline Conda configuration, unrelated failures and noninteractive runs never authorize downloads. An authorized online failure stops; it does not switch channels or skip verification.
+
+For a deployment retry, prefer [the workstation wizard](NEW_ROBOT_DEPLOYMENT.md#clone-recovery). When running the helper directly, append `--resume` to the identical original command only for an installer-owned failure. A completed creation resumes at package installation; a failed creation with an absent target starts from scratch. Ambiguous legacy directories are not changed. A nonempty partial directory from the current creation attempt is preserved under the printed `.collector-incomplete-*/prefix` path; it is not an active environment and may consume disk space.
 
 The script does not install Conda, ROS, SDKs, NVIDIA drivers, factory teleop or
 DAgger dependencies. It does not change system packages, restart services,

@@ -9,6 +9,7 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
 STORAGE_POLICY = ROOT / "recording_paths.py"
+ENV_STATE = WORKER.with_name("deploy_env_state.py")
 
 
 def ask(label, default=None):
@@ -107,14 +109,27 @@ class Connection:
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
 
     def worker(self, phase, req, *, stream=None):
-        # A new robot has no checkout. Load the same path policy in memory
-        # without writing bootstrap files or consuming the binary bundle on stdin.
-        bootstrap = ("import sys, types\n"
-                     "m = sys.modules['recording_paths'] = types.ModuleType('recording_paths')\n"
-                     "exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
+        # Binary Git data and interactive answers must never share a PTY. Stage
+        # over the existing master, then attach the operator's terminal to apply.
+        if phase == "apply" and stream is not None:
+            payload = dict(req, bundle_id=secrets.token_hex(16))
+            self.worker("stage", payload, stream=stream)
+            try:
+                return self.worker("apply", payload)
+            finally:
+                try:
+                    self.worker("unstage", payload)
+                except (OSError, RuntimeError) as exc:
+                    print(f"暂存包清理未确认 / Bundle cleanup not confirmed: {exc}", file=sys.stderr)
+        bootstrap = ("import sys, types\nfor name in ('recording_paths','deploy_env_state'):\n"
+                     " m = sys.modules[name] = types.ModuleType(name)\n"
+                     " exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
         program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, STORAGE_POLICY.read_text(),
-                              WORKER.read_text(), phase, json.dumps(req)])
-        result = checked(self.session() + ["-T", self.host, program], capture=phase not in ("enroll", "apply"), stdin=stream or subprocess.DEVNULL)
+                              ENV_STATE.read_text(), WORKER.read_text(), phase, json.dumps(req)])
+        interactive = phase == "apply"
+        result = checked(self.session() + ["-tt" if interactive else "-T", self.host, program],
+                         capture=phase not in ("enroll", "apply", "stage", "unstage"),
+                         stdin=None if interactive else (stream or subprocess.DEVNULL))
         if result is not None:
             return json.loads(result)
 
@@ -330,6 +345,13 @@ def settings(conn, req, host, advanced):
         name = ask("采集环境名 / Recorder environment name", name)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
         raise ValueError("无效环境名 / Invalid environment name.")
+    recovery_for = None
+    if req["mode"] == "install" and not host.get("code") and not saved and name == "collector":
+        suggested = host.get("install_target", name)
+        if suggested != name:
+            recovery_for = str(base / "envs" / name)
+            print(f"保留旧的不完整环境 / Leaving incomplete {name} untouched; 使用 / using {suggested}.")
+            name = suggested
     backend = choice("编解码后端 / Codec backend", ("auto","cpu","nvjpeg"), "auto") if advanced else "auto"
     usable = [p for p in probes if p["py312"]]
     def probe(path):
@@ -375,7 +397,8 @@ def settings(conn, req, host, advanced):
             print("需要通过导入检查的 Python 3.12 原厂环境；ALSHM 需要相机 SDK。/ Supply a verified Python 3.12 prefix; ALSHM requires the camera SDK.")
     if name in envs and expect_sdk and not probe(str(base/"envs"/name/"bin/python"))["sdk"]:
         raise ValueError("现有采集环境缺少 ALSHM SDK；不会修改现有环境。/ Existing recorder environment lacks the ALSHM SDK; not modifying it.")
-    req.update(model=model, domain=domain, camera=camera, env_name=name, backend=backend, helper=helper, clone=clone, expect_sdk=expect_sdk)
+    req.update(model=model, domain=domain, camera=camera, env_name=name, backend=backend, helper=helper,
+               clone=clone, expect_sdk=expect_sdk, recovery_for=recovery_for)
     req.update(select_storage(conn, req, host, advanced))
 
 

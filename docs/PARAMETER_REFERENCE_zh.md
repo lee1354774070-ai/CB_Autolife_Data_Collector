@@ -206,12 +206,12 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 |---|---|---|
 | `--name` | `collector` | Conda 环境名，只选位置；不要向原厂环境安装。 |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` 选择依赖及验证后端，与运行时两个编解码开关独立。 |
-| `--clone` | 不设置 | 从已有匹配的环境名或绝对路径克隆后安装，不修改源。 |
+| `--clone` | 不设置 | 按名称或绝对路径克隆兼容环境，不修改源。先用缓存，确认缺包才在同一终端询问 `download` 或 `stop`；直接回车停止。 |
 | `--conda` | 自动查找 | 指定 Conda 可执行文件绝对路径。 |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | 安装器检查所 source 的系统 ROS 脚本；不等于更改正式启动器支持的 ROS 版本。 |
 | `--dry-run` | 关 | 输出安装计划，不创建或下载。 |
 | `--check` | 关 | 只检查已有环境及小型合成数据往返，不连接硬件。 |
-| `--resume` | 关 | 仅续装本安装器留下、配置匹配的未完成环境；与前两种模式互斥。 |
+| `--resume` | 关 | 仅重试本安装器留下且参数相同的环境，有完整创建回执才跳过克隆；与预览、检查互斥。首次部署失败时，电脑端向导会自动选择恢复方式。 |
 | `-h` / `--help` | 关 | 查看该版本实际支持的公开选项。 |
 
 DAgger：`COLLECTOR_MODE=dagger bash start_lerobot_official_collect.sh task_name [task_text] [选项]`。`--check` 只读预检；`--serve` 让 owned 宿主脱离交互终端保持服务；`--reset-only` 是独立的受保护姿态复位，**可能移动机器人，不是部署测试**。`--check` 与发布程序的普通启动不是同一件事；`--serve` 不适用于 attach。`start_dagger.sh` 和桌面便捷脚本含历史站点路径/配置，在新机上优先用统一入口。

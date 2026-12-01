@@ -206,12 +206,12 @@ The **robot-side environment installer** (`python3 scripts/setup_collector_env.p
 |---|---|---|
 | `--name` | `collector` | Conda environment name/location only; do not install into a vendor environment. |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` dependency and probe flavor, independent of the runtime JPEG and video settings. |
-| `--clone` | unset | Install into a clone of a compatible environment name or absolute path; the source is untouched. |
+| `--clone` | unset | Clone a compatible environment name or absolute prefix without changing it. Cache first; a confirmed cache miss offers `download` or `stop` in the same terminal. Enter stops. |
 | `--conda` | autodetect | Absolute path to the Conda executable. |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | ROS setup sourced by the installer probe; does not switch the production launcher's supported ROS distribution. |
 | `--dry-run` | off | Print the plan, without creating or downloading. |
 | `--check` | off | Check an existing environment and synthetic dataset round trip without hardware. |
-| `--resume` | off | Resume only this installer's matching unfinished environment; mutually exclusive with dry-run and check. |
+| `--resume` | off | Retry an installer-owned environment with identical options. Skip creation only for a verified completed creation; mutually exclusive with dry-run and check. The workstation wizard selects recovery automatically on a failed initial install. |
 | `-h` / `--help` | off | Show supported public options for this checkout. |
 
 DAgger: `COLLECTOR_MODE=dagger bash start_lerobot_official_collect.sh task_name [task_text] [options]`. `--check` is read-only preflight; `--serve` keeps an owned host alive without the interactive terminal; `--reset-only` is a guarded standalone reset that **may move the robot and is not an installation test**. A normal launch is not read-only preflight; attach does not accept `--serve`. Historical convenience scripts such as `start_dagger.sh` or the desktop launcher have site-specific presets; use the unified entry point on a new robot.

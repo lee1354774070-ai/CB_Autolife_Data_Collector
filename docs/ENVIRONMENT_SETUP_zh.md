@@ -36,9 +36,11 @@ python3 scripts/setup_collector_env.py --help
 默认安装环境位于Conda根目录的`envs/<name>`。可用`--conda /path/bin/conda`指定Conda，
 用`--ros-setup /opt/ros/jazzy/setup.bash`指定ROS入口。`--clone`接受已有环境名或绝对路径。
 
-**已有同名环境不会被覆盖。** 安装失败时保留现场；仅由此脚本创建的未完成环境可在原命令后加`--resume`续装，名称、后端、克隆来源和配置必须一致。
-如果环境创建阶段就失败、没有生成Python解释器，请使用新环境名，检查旧目录后自行处理，脚本不会自动删除。
-同名环境不能同时运行两个安装程序。`base`、`lerobot`、`robot_env`、`cuda_env`只允许`--check`，不允许作为安装目标。
+**已有同名环境不会被覆盖。** 同名环境不能同时运行两个安装程序。`base`、`lerobot`、`robot_env`、`robot_env_v3`、`cuda_env` 只允许 `--check`，不允许作为安装目标。
+
+克隆先用 Conda 原生离线缓存。只有确认缓存缺包才在当前终端询问：输入 `download` 允许补包一次，回车或 `stop` 停止。显式离线策略、非交互运行或权限等其他错误不会触发联网。已同意但下载失败仍停止，不擅自换源或跳过校验。
+
+部署失败优先按[电脑端向导的恢复流程](NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)重试。单独使用本工具时，仅对本工具创建、参数完全相同的失败环境，在原命令后加 `--resume`。有完整创建回执才跳过克隆；若创建失败且目标不存在就重新创建。无法证明完整的旧目录不会修改。本次尝试新产生的非空残留保存在终端显示的 `.collector-incomplete-*/prefix`，不是已启用环境，但会占用磁盘空间。
 
 ## 安装与验证内容
 

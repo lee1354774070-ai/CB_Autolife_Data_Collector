@@ -15,7 +15,7 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's current address. The default login is `ubuntu`, port `22`. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. There is no “new computer” or “new network” questionnaire: choose the route according to the robot's installation, as below.
+Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's current address. The default login is `ubuntu`, port `22`. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. With no explicit mode, an existing standard checkout offers `connect` (Enter) or `upgrade`; an absent checkout starts installation planning. After changing computers or networks, use `--mode connect --shell` to guarantee access only.
 
 | Situation | Workstation command from this repository |
 |---|---|
@@ -27,6 +27,8 @@ Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's
 **New robots record locally; no NAS is required.** The wizard checks `$HOME/collector_data` on the robot (`/home/ubuntu/collector_data` for `ubuntu`), shows the backing filesystem and free space, and asks for `hostname/ID` to approve. An existing directory is reused; a missing one is created after approval, before environment setup. No unrelated mount is ever chosen automatically. Factory configuration such as `autolife_config_v3` is not a recording destination. On upgrade, keep your original site data path; nothing is migrated.
 
 Install/upgrade sends only the displayed commit and runs a synthetic LeRobot write/read check. It does not prove live cameras, valid episodes, VR or motion. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) in the same terminal.
+
+**Conda clone reports `OfflineError`?** The wizard tries the robot's cache first. Only at the `download/stop` prompt, type `download` to allow missing clone packages to be fetched, or press Enter to stop. To retry a failed initial install, rerun the same wizard; do not remove the factory environment or data. See [clone recovery](docs/NEW_ROBOT_DEPLOYMENT.md#clone-recovery).
 
 <a id="parameters"></a>
 <a id="action-modes"></a>

@@ -3,6 +3,7 @@ from contextlib import contextmanager, redirect_stdout
 import fcntl
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from scripts import _deploy_target as target
 from scripts import deploy_collector as wizard
+from scripts.deploy_env_state import install_target, marker_for, prefix_id
 
 
 def command(*args, cwd=None):
@@ -333,6 +335,63 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(conn.worker.call_count,1)
         self.assertEqual(conn.worker.call_args.args[1]['path'], data['path'])
 
+    def test_367_legacy_failed_clone_preserved_even_if_it_contains_python(self):
+        prefix = self.home/'conda/envs/collector'
+        source = prefix.with_name('robot_env_v3')
+        (source/'bin').mkdir(parents=True)
+        (source/'bin/python').write_text('original SDK')
+        (source/'bin/python').chmod(0o700)
+        clone = str(source)
+        marker = marker_for(prefix)
+        marker.write_text(json.dumps(dict(status='failed', spec=dict(version=1, prefix=str(prefix), clone=clone))))
+        marker.chmod(0o600)
+        req = dict(self.req, clone=clone)
+        self.assertEqual(target.plan(req)['environment'], 'resume')  # Only v1 marker, no target.
+        (prefix/'bin').mkdir(parents=True)
+        (prefix/'bin/python').write_text('untrusted partial Python')
+        before = marker.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Incomplete install'):
+            target.plan(req)
+        # Never borrow even a working namesake from an unrelated operator.
+        prefix.with_name('collector_retry').mkdir()
+        with patch.object(target, 'probe_python', side_effect=lambda p: dict(
+                path=p, py312=True, sdk=p==str(source/'bin/python'), helper=True, cloneable=True)) as probed:
+            found = target.discover(req)
+        self.assertNotIn(str(prefix/'bin/python'), [c.args[0] for c in probed.call_args_list])
+        self.assertEqual(found['install_target'], 'collector_retry2')
+        found['factory'] = {'ROBOT_TYPE': 'autolife_s3'}
+        with patch('builtins.input', side_effect=AssertionError), patch.object(wizard, 'select_storage', return_value={}), redirect_stdout(io.StringIO()):
+            wizard.settings(Mock(), req, found, False)
+        self.assertEqual(req['clone'], clone)
+        self.assertEqual(req['env_name'], 'collector_retry2')
+        self.assertEqual(req['recovery_for'], str(prefix))
+        self.assertEqual(target.plan(req)['environment'], 'create')
+        self.assertEqual((prefix/'bin/python').read_text(), 'untrusted partial Python')
+        self.assertEqual(marker.read_bytes(), before)
+        self.assertEqual((source/'bin/python').read_text(), 'original SDK')
+        # If the fallback name was claimed between selection and approval, fail closed.
+        prefix.with_name('collector_retry2').mkdir()
+        with self.assertRaisesRegex(ValueError, 'Recovery target changed'):
+            target.plan(req)
+
+    def test_new_package_checkpoint_resumes_only_matching_inode_and_install(self):
+        prefix = self.home/'conda/envs/collector'
+        (prefix/'bin').mkdir(parents=True)
+        (prefix/'bin/python').write_text('working Python')
+        (prefix/'bin/python').chmod(0o700)
+        marker_for(prefix).write_text(json.dumps(dict(status='failed', stage='packages', prefix_id=prefix_id(prefix),
+            spec=dict(prefix=str(prefix), clone=None))))
+        marker_for(prefix).chmod(0o600)
+        self.assertEqual(target.plan(self.req)['environment'], 'resume')
+        self.assertEqual(install_target(prefix), 'collector')
+        prefix.rename(prefix.with_name('original'))
+        (prefix/'bin').mkdir(parents=True)
+        (prefix/'bin/python').write_text('operator environment')
+        self.assertEqual(install_target(prefix), 'collector_retry')
+        with self.assertRaisesRegex(ValueError, 'Incomplete install'):
+            target.plan(self.req)
+        self.assertEqual((prefix/'bin/python').read_text(), 'operator environment')
+
     def test_mount_replaced_during_qualification_blocks_code_site_and_data_creation(self):
         volume = self.home/'approved-volume'
         volume.mkdir()
@@ -492,6 +551,34 @@ class AuthenticationTests(unittest.TestCase):
                 stream.write(blob); stream.seek(0)
                 self.assertEqual(conn.worker('plan',payload,stream=stream),
                                  ['plan',payload,hashlib.sha256(blob).hexdigest()])
+
+    def test_apply_moves_binary_without_pty_and_forwards_tty_for_prompt(self):
+        import shlex
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            conn = wizard.Connection('test.invalid', 'operator', '22', home/'key', home/'socket')
+            blob = bytes(range(256))
+            seen = []
+            original = wizard.checked
+            def transport(args, **kw):
+                phase, request = shlex.split(args[-1])[-2:]
+                path = home/('.collector-deploy-' + json.loads(request)['bundle_id'] + '.bundle')
+                seen.append(phase)
+                if phase == 'apply':
+                    self.assertIn('-tt', args)
+                    self.assertIsNone(kw['stdin'])
+                    self.assertEqual(path.read_bytes(), blob)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    raise RuntimeError('operator declined')
+                self.assertIn('-T', args)
+                with patch.dict(os.environ, HOME=tmp):
+                    return original(['sh', '-c', args[-1]], **kw)
+            with (home/'local').open('w+b') as stream, patch.object(wizard, 'checked', transport):
+                stream.write(blob); stream.seek(0)
+                with self.assertRaisesRegex(RuntimeError, 'operator declined'):
+                    conn.worker('apply', {}, stream=stream)
+            self.assertEqual(seen, ['stage', 'apply', 'unstage'])
+            self.assertEqual(list(home.glob('.collector-deploy-*')), [])
 
     def test_offline_preview_never_starts_ssh_or_touches_identity(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -60,6 +60,7 @@ python3 scripts/deploy_collector.py --shell
 | Manual storage selection | Type `local` for that home directory, an absolute robot path, or the number of a volume whose purpose you have confirmed. A writable mount is not automatically approved, even when it is the only candidate. `r` rescans; `shell` then `exit` lets you inspect and return here; `q` cancels. Factory configuration directories and their aliases cannot be selected. |
 | Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. Type the exact displayed token, e.g. `autolife-robot-367/367`. `edit` revises settings in the same session; Enter cancels without enrolling a key, installing packages or activating code. |
 | `Enter passphrase…` (missing or encrypted workstation key) | This is for the **local private key**, not the robot password. Follow workstation policy; new passphrases are entered twice. The wizard sends only the public half, avoids duplicates, then proves a fresh key-only login. No private key or robot password is uploaded/stored by the wizard. |
+| `download/stop` after a Conda clone cache miss | Type `download` to allow the robot to fetch missing original Conda packages once. Enter or `stop` stops deployment without enabling the release. A complete cache needs no answer. An explicitly offline site is never overridden. |
 | `VERIFIED` | Environment and synthetic LeRobot write/read checks passed. With `--shell` you are now on the robot in **this terminal**. Continue at [acceptance](#after-install); type `exit` to return to the workstation. |
 
 **Robot 367 example (local storage):** with login `ubuntu`, the preview should show `Data: /home/ubuntu/collector_data`, not `/home/ubuntu/autolife_config_v3`. On 367 the latter was shown as `/dev/nvme0n1p4`, `ext4`: writable does not mean it is for datasets. You need not create a `nas` directory. If an old wizard is still showing that plan, **press Enter to cancel**, then on the workstation run:
@@ -70,6 +71,9 @@ python3 scripts/deploy_collector.py --shell
 ```
 
 After final approval, missing directories are created under the verified writable parent **before** checking/installing the environment; existing files are left in place. A later installation failure can leave the approved empty directories for the next attempt; it does not activate an unverified release. Inspect disk use periodically, since local recordings may share space with the OS.
+
+<a id="clone-recovery"></a>
+**Recovery after a failed first install (including 367).** Run the two commands above from the same workstation terminal. For a failed legacy clone the wizard reuses the original name if only its receipt remains. If a partial directory is still there, it preserves it in place and shows a free name such as `collector_retry` in the plan. Use the interpreter shown in the final receipt. New installs record when Conda actually completed: a later pip failure can resume without recloning. A Python executable on its own is not proof. If the channel is unreachable, restore access or ask the administrator to supply the exact cached packages, then rerun. No second terminal and no manual deletion are required. This consent covers the Conda clone; subsequent pip installs still need their configured indexes or a site mirror.
 
 <a id="existing-robot"></a>
 ## 2B. Existing robot: upgrade

@@ -16,7 +16,9 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-已有电脑仓库先 `git pull --ff-only`。输入机器人当前地址，默认帐号 `ubuntu`、端口 `22`。**新机器人选 `install`；已部署机器人更新代码选 `upgrade`；仅换电脑或网络选 `connect`。** 不需要分别声明电脑或网络是不是新的。
+已有电脑仓库先 `git pull --ff-only`。输入机器人当前地址，默认帐号 `ubuntu`、端口 `22`。不指定模式时，机器人标准目录已有 Collector 就会提示 `connect / upgrade`，**直接回车是仅连接**；标准目录不存在才进入新装预览。仅换电脑、IP 或网络，想确保绝不安装，可直接用 `--mode connect --shell`。
+
+**克隆时报 `OfflineError`？** 向导先用机器人本地缓存。只有出现 `download/stop` 提示时，才输入 `download` 允许联网补包，回车则停止。首次部署中断后重跑同一向导即可，不用删除原厂环境或数据。见[克隆失败怎么恢复](docs/NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)。
 
 **新机默认存在机器人本机，不需要 NAS。** 向导先检查 `$HOME/collector_data`（`ubuntu` 帐号为 `/home/ubuntu/collector_data`），显示实际分区和可用空间。核对后输入 `主机名/编号`：已有目录复用，没有则先建目录，再安装环境。原厂配置目录（如 `autolife_config_v3`）不能保存采集数据。即使只发现一块其他可写分区也不会自动选它。老机升级沿用原站点数据路径，不迁移数据。
 

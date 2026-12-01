@@ -21,12 +21,16 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from .deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
+else:
+    from deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
     'lerobot==0.6.0', 'datasets==4.8.5', 'pyarrow==25.0.0', 'av==15.1.0',
     'numpy==2.2.6', 'opencv-python-headless==4.13.0.92',
 )
-PROTECTED = {'base', 'lerobot', 'robot_env', 'cuda_env'}
 
 
 def parse_args(argv=None):
@@ -43,11 +47,12 @@ def parse_args(argv=None):
     mode.add_argument('--check', action='store_true', help='Check an existing environment without installing or configuring packages.')
     mode.add_argument('--dry-run', action='store_true', help='Print the installation plan without writing files or installing packages.')
     parser.add_argument('--_probe', choices=('cpu', 'nvjpeg'), help=argparse.SUPPRESS)
+    parser.add_argument('--recovery-for', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', args.name):
         parser.error('--name must be a simple environment name, not a path')
     if args.name in PROTECTED and not args.check:
-        parser.error('Use a new environment name; base/lerobot/robot_env/cuda_env are protected')
+        parser.error('Use a new environment name; factory and base environments are protected')
     return args
 
 
@@ -74,9 +79,85 @@ def choose_backend(requested):
     return 'nvjpeg' if available else 'cpu'
 
 
-def run(command, *, env=None):
+class CloneCacheMiss(RuntimeError):
+    """Conda itself reported that the offline clone needs a remote artifact."""
+
+
+CACHE_ERROR = re.compile(r'^\s*(?:OfflineError|SpecNotFoundInPackageCache)\s*:|'
+                         r'\bEnforceUnusedAdapter called with url\b|'
+                         r'"exception_name"\s*:\s*"(?:OfflineError|SpecNotFoundInPackageCache)"')
+
+
+def run(command, *, env=None, diagnose_clone=False):
     print('+ ' + shlex.join(map(str, command)), flush=True)
+    if diagnose_clone:
+        # Conda versions differ in which stream contains OfflineError. Stream the
+        # original diagnostic and keep only a boolean, not a full install log.
+        with subprocess.Popen(list(map(str, command)), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors='replace') as proc:
+            miss = False
+            for line in proc.stdout:
+                print(line, end='', flush=True)
+                miss |= bool(CACHE_ERROR.search(line))
+            if code := proc.wait():
+                if miss:
+                    raise CloneCacheMiss('Conda clone cache is incomplete.')
+                raise subprocess.CalledProcessError(code, command)
+        return
     return subprocess.run(list(map(str, command)), check=True, env=env)
+
+
+def approve_download(conda):
+    policy = json.loads(subprocess.check_output([str(conda), 'config', '--show', 'offline', '--json'],
+                                                text=True, timeout=20))
+    if policy.get('offline') is not False:
+        raise RuntimeError('站点 Conda 配置为离线或无法核实；请补齐缓存 / Conda offline policy: supply cached packages. No download attempted.')
+    if not sys.stdin.isatty():
+        raise RuntimeError('缺少克隆包且没有交互终端 / Clone cache incomplete; rerun in an interactive terminal to authorize downloads.')
+    while True:
+        try:
+            reply = input('缺少原厂环境的克隆包。允许机器人从原 Conda 源补包？输入 download；回车取消。\n'
+                          'Download the missing clone packages from the original Conda channels? [download/stop, default stop]: ').strip().lower()
+        except EOFError:
+            reply = ''
+        if reply == 'download':
+            return
+        if reply in ('', 'stop'):
+            raise RuntimeError('未授权联网补包，部署已停止 / No clone download authorized; rerun the same wizard when ready.')
+
+
+def create_environment(command, prefix, clone):
+    for offline in (True, False):
+        # Conda can copy untracked SDK files *before* discovering a cache miss.
+        # Each attempt starts in a directory we just created, never in a partial one.
+        prefix.mkdir(mode=0o700)
+        owned = prefix_id(prefix)
+        try:
+            if clone and offline:
+                run(command, diagnose_clone=True)
+            else:
+                run([arg for arg in command if arg != '--offline'] if clone else command)
+            if prefix_id(prefix) != owned or not private_python(prefix):
+                raise RuntimeError('创建的环境与目标不符 / Conda did not create the expected Python environment.')
+            return owned
+        # On an operator interrupt the Conda child might still be unwinding.
+        # Leave its path in place; the next wizard preserves ambiguous targets.
+        except Exception as exc:
+            if os.path.lexists(prefix):
+                if prefix_id(prefix) != owned:
+                    raise RuntimeError('环境目录在安装时被替换，保留原样 / Target changed during creation; left untouched.') from exc
+                if any(prefix.iterdir()):
+                    saved = Path(tempfile.mkdtemp(prefix=f'.collector-incomplete-{prefix.name}-', dir=prefix.parent)) / 'prefix'
+                    prefix.rename(saved)
+                    print(f'已保留本次未完成的克隆 / Partial environment preserved: {saved}', flush=True)
+                else:
+                    prefix.rmdir()
+            if not (clone and offline and isinstance(exc, CloneCacheMiss)):
+                if clone and not offline and isinstance(exc, subprocess.CalledProcessError):
+                    raise RuntimeError('联网克隆失败，未启用环境。检查上方 Conda 错误和包源可达性后重跑同一向导。 / '
+                                       'Clone with downloads allowed failed. Check the Conda error and channel access, then rerun the same wizard.') from exc
+                raise
+            approve_download(command[0])
 
 
 def atomic_json(path, payload):
@@ -198,7 +279,7 @@ def main(argv=None):
         if version != '3.12':
             raise RuntimeError('Clone source must use Python 3.12 for ROS 2 Jazzy; use a fresh install instead.')
     commands = install_commands(conda, prefix, backend, source)
-    marker = base / 'envs' / f'.collector-setup-{args.name}.json'
+    marker = marker_for(prefix)
     spec = dict(version=1, prefix=str(prefix), backend=backend, clone=str(source) if source else None,
                 ros_setup=str(args.ros_setup.resolve()),
                 commands=[[str(value) for value in command] for command in commands])
@@ -224,25 +305,29 @@ def main(argv=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError(f'Another installer is using {prefix}') from exc
-        if marker.is_symlink():
-            raise RuntimeError('Refusing a symlink install marker')
+        record = receipt(prefix)
         if args.resume:
-            record = json.loads(marker.read_text()) if marker.exists() else None
-            if not record or record.get('spec') != spec or record.get('status') == 'ready':
+            if (not record or record.get('spec') != spec or record['status'] == 'ready' or
+                    record.get('recovery_for') != args.recovery_for or not can_resume(prefix, record)):
                 raise RuntimeError('--resume requires an incomplete install owned by this script with identical options')
-            if not (prefix / 'bin/python').is_file():
-                raise RuntimeError('Environment creation was incomplete; choose a new --name. No files were removed.')
-        elif prefix.exists() or marker.exists():
+        elif os.path.lexists(prefix) or record:
             raise RuntimeError('Target exists; it will not be changed. Choose another --name or use --check.')
-        atomic_json(marker, {'spec': spec, 'status': 'installing'})
+        state = dict(spec=spec, status='installing', stage='create', recovery_for=args.recovery_for)
+        if args.resume and record.get('stage') == 'packages':
+            state.update(stage='packages', prefix_id=record['prefix_id'])
+        atomic_json(marker, state)
         try:
-            for command in commands[1:] if args.resume else commands:
+            if state['stage'] == 'create':
+                owned = create_environment(commands[0], prefix, source)
+                state.update(stage='packages', prefix_id=owned)
+                atomic_json(marker, state)
+            for command in commands[1:]:
                 run(command)
             check_environment(prefix, backend, args.ros_setup)
             run([conda, 'env', 'config', 'vars', 'set', '-p', prefix, f'LEROBOT_PY={prefix}/bin/python'])
-            atomic_json(marker, {'spec': spec, 'status': 'ready'})
+            atomic_json(marker, dict(state, status='ready'))
         except BaseException:
-            atomic_json(marker, {'spec': spec, 'status': 'failed'})
+            atomic_json(marker, dict(state, status='failed'))
             raise
     print(f'Environment ready: {prefix}\nActivate with: conda activate {args.name}\n'
           f'Or set: LEROBOT_PY={prefix}/bin/python\n'

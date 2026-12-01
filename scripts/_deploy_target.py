@@ -20,6 +20,10 @@ import sys
 import tempfile
 
 from recording_paths import guard_recording_paths, mounts
+if __package__:
+    from .deploy_env_state import PROTECTED, can_resume, install_target, receipt
+else:
+    from deploy_env_state import PROTECTED, can_resume, install_target, receipt
 
 
 REPO = "CB_Autolife_Data_Collector"
@@ -255,6 +259,13 @@ def discover(req):
     host = inspect_host(req)
     base, saved = Path(host["base"]), host["site"]
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
+    if req["mode"] == "install" and not host["code"] and host["site_digest"] is None:
+        dest = base / "envs" / "collector"
+        host["install_target"] = install_target(dest)
+        names.append(host["install_target"])
+        # Never probe a partial interpreter as if it were a factory SDK or helper.
+        host["envs"] = [n for n in host["envs"] if n not in names or
+                        (receipt(dest.with_name(n)) or {}).get("status", "ready") == "ready"]
     paths = [saved.get("ROBOT_PY"), saved.get("LEROBOT_PY"),
              *(str(base/"envs"/n/"bin/python") for n in names if n in host["envs"]), "/usr/bin/python3"]
     return dict(host, factory=factory_settings(),
@@ -287,13 +298,22 @@ def plan(req):
     prefix = Path(host["base"]) / "envs" / name
     py = prefix / "bin/python"
     require(not prefix.is_symlink(), "不接受符号链接环境前缀 / Symlink environment prefix not supported.")
-    marker = prefix.parent / (".collector-setup-" + name + ".json")
-    require(not marker.is_symlink() and (not marker.exists() or json.loads(marker.read_text()).get("status") == "ready"),
-            "上次安装未完成，请检查后再按环境安装器的受保护恢复流程操作 / Previous environment install is incomplete. Inspect it; use the environment installer's guarded --resume if appropriate.")
+    record = receipt(prefix)
+    if req.get("recovery_for"):
+        original = prefix.parent / "collector"
+        require(req["mode"] == "install" and not old and host["site_digest"] is None and
+                str(original) == req["recovery_for"] and name != original.name and install_target(original) == name,
+                "恢复目标已变 / Recovery target changed; review a new plan.")
+    resume = bool(record and record["status"] != "ready")
+    if resume:
+        require(req["mode"] == "install" and not old and host["site_digest"] is None and name not in PROTECTED and
+                can_resume(prefix, record) and record["spec"].get("clone") == (req.get("clone") or None) and
+                record.get("recovery_for") == req.get("recovery_for"),
+                "上次安装的归属或选项不符，保留原样 / Incomplete install or changed options; preserving the environment.")
     existing = py.is_file() and os.access(py, os.X_OK)
-    require(not marker.exists() or existing, "环境标记为就绪，但解释器缺失 / Environment marked ready but its interpreter is missing; inspect it first.")
-    require(existing or (not os.path.lexists(prefix) and req["mode"] == "install" and
-            name not in {"base", "lerobot", "robot_env", "robot_env_v3", "cuda_env"}), "升级需要有效环境，新装须使用未保护的名称 / Need a valid existing environment for upgrade, or a new unprotected name for install.")
+    require(not record or resume or existing, "已就绪的解释器缺失 / Environment marked ready but its interpreter is missing.")
+    require(resume or existing or (not os.path.lexists(prefix) and req["mode"] == "install" and name not in PROTECTED),
+            "升级需要有效环境，新装须使用未保护的名称 / Need a valid existing environment for upgrade, or a new unprotected name for install.")
     helper = req["helper"]
     if helper:
         require(absolute(helper).is_file() and os.access(helper, os.X_OK), "原厂辅助 Python 不存在或不可执行 / Factory helper Python is missing/not executable.")
@@ -316,8 +336,8 @@ def plan(req):
     use_sdk = req["camera"] == "alshm" or (req["camera"] == "auto" and (host["alshm"] or req.get("expect_sdk") is True))
     return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old,
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
-                storage=disk,
-                environment="check" if existing else "create")
+                storage=disk, resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if resume else None,
+                environment="resume" if resume else ("check" if existing else "create"))
 
 
 def enroll(home, pub):
@@ -363,8 +383,13 @@ def qualify(candidate, req, state):
            "--name", req["env_name"], "--backend", req["backend"]]
     if state["environment"] == "check":
         cmd.append("--check")
-    elif req.get("clone"):
-        cmd += ["--clone", req["clone"]]
+    else:
+        if req.get("clone"):
+            cmd += ["--clone", req["clone"]]
+        if req.get("recovery_for"):
+            cmd += ["--recovery-for", req["recovery_for"]]
+        if state["environment"] == "resume":
+            cmd.append("--resume")
     subprocess.run(cmd, check=True, cwd=candidate)
     subprocess.run(["bash", candidate / "start_lerobot_official_collect.sh", "--help"], cwd=candidate,
                    stdout=subprocess.DEVNULL, check=True)
@@ -499,8 +524,27 @@ def main():
         current = identity(req) if req["mode"] == "connect" else plan(req)
         require(current == req["approved"], "登记密钥前目标发生变化 / Target changed before key enrollment.")
         enroll(Path.home(), req["pub"])
-    elif phase == "apply":
-        apply_release(req, req["approved"], sys.stdin.buffer)
+    elif phase in ("stage", "apply", "unstage"):
+        require(re.fullmatch(r"[0-9a-f]{32}", req["bundle_id"]), "Invalid bundle ID")
+        path = Path.home() / (".collector-deploy-" + req["bundle_id"] + ".bundle")
+        if phase == "stage":
+            out = path.open("xb")
+            try:
+                with out:
+                    shutil.copyfileobj(sys.stdin.buffer, out, length=1024*1024)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+        elif phase == "unstage":
+            path.unlink(missing_ok=True)
+        else:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                st = os.fstat(fd)
+                require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o077 and st.st_nlink == 1,
+                        "暂存文件归属不明 / Unsafe staged bundle.")
+                path.unlink()  # Open fd survives; disconnects cannot strand the transferred bundle.
+                apply_release(req, req["approved"], stream)
     else:
         raise ValueError("未知部署阶段 / Unknown deployment stage.")
 
