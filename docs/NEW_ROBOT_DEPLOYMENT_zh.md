@@ -60,7 +60,7 @@ python3 scripts/deploy_collector.py --shell
 | 手动选目录 | 输入 `local` 表示本地主目录下的 `collector_data`，也可填机器人上的绝对路径。只有已确认用途的盘才选编号。即使只有一个可写挂载，也不会自动选作数据盘。`r` 重扫，`shell` 可当场查看、输入 `exit` 返回，`q` 取消。原厂配置目录及其挂载别名不可选。 |
 | 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。按屏幕原样输入确认串，例如 `autolife-robot-367/367`。输入 `edit` 在本终端修改参数；直接回车取消，不登记密钥、不安装包、不启用代码。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
-| 克隆缺包时出现 `download/stop` | 同意让机器人从原 Conda 源补包一次就输入 `download`；回车或输入 `stop` 会停止，不启用未验证的版本。缓存完整时不问；站点已强制离线时不会绕过。 |
+| 预览中的 `Package access` | `SITE`：确认后允许获取缺少的 Conda/pip 包，Conda 会在同一次克隆中复用缓存。`OFFLINE`：只用本地包，不会联网重试。没有第二次补包提问。 |
 | `VERIFIED` | 表示环境与 LeRobot **合成数据**读写通过。带 `--shell` 时当前终端已经进入机器人，直接接着做[部署后验收](#after-install)；输入 `exit` 回到电脑。 |
 
 **以 367 为例（不用 NAS）：** 帐号 `ubuntu` 的预览应为 `Data: /home/ubuntu/collector_data`。`/home/ubuntu/autolife_config_v3` 在截图中对应 `/dev/nvme0n1p4`，格式 `ext4`；“可写”只代表有写权限，不代表可以拿来存数据。不用手动建 `nas`。如果仍在旧向导的错误预览处，**直接回车取消**，在电脑的仓库内运行：
@@ -73,9 +73,9 @@ python3 scripts/deploy_collector.py --shell
 最终确认后，向导在核实过的可写父目录下**先创建缺少的目录，再安装或检查环境**；已有目录和文件不清空。若后续环境安装失败，已经确认创建的空目录会保留供重试，不会启用未验证的代码。本地盘可能与系统共用空间，录制前注意剩余容量。
 
 <a id="clone-recovery"></a>
-**首次部署克隆失败后怎么恢复（包括 367）：** 在电脑的同一终端执行上面的两条命令。若旧版只留下失败记录、没有环境目录，向导会沿用原名；若已有无法证明完整的旧目录，向导会原地保留它，预览可能显示 `collector_retry` 等空闲名称。使用最终回执中的解释器即可。新版会记录 Conda 是否完整创建了环境：之后若只是 pip 安装失败，重试不必重新克隆。不能只凭已有 `bin/python` 判定成功。若补包时包源不可达，先恢复网络，或请管理员备齐相同版本的缓存包，再重跑；不用再开终端或手动删环境。这里的授权只针对 Conda 克隆，后续 pip 安装仍需要可用的包源或站点镜像。
+**首次部署克隆失败后怎么恢复（包括 367）：** 在电脑的同一终端执行上面的两条命令。若旧版只留下失败记录、没有环境目录，向导会沿用原名；若已有无法证明完整的旧目录，向导会原地保留它，预览可能显示 `collector_retry` 等空闲名称。使用最终回执中的解释器即可。新版会记录 Conda 是否完整创建了环境：之后若只是 pip 安装失败，重试不必重新克隆。不能只凭已有 `bin/python` 判定成功。若补包时包源不可达，先恢复网络，或请管理员备齐相同版本的缓存包，再重跑；不用再开终端或手动删环境。离线站点请在本地准备匹配的 Conda 包和 Python wheel；缓存不全只提示一次。
 
-**367 停在了 `collector_retry/bin/python -m pip check`：** 更新电脑端仓库后重跑原向导，填机器人当前地址。安装记录匹配时，预览会显示 `Environment: resume .../envs/collector_retry/bin/python`。只在这个副本中更换不匹配的 TorchAudio，以及 Streamlit 不接受的 PyArrow；**不要在 `robot_env_v3` 里执行 pip**。以最终出现的 `部署验证通过 / VERIFIED` 为准，不是看到 pip 的 `Successfully installed` 就结束。如果预期续装但显示 `create`，先按回车取消，核对安装记录。
+**367 停在了 `collector_retry/bin/python -m pip check`：** 更新电脑端仓库后重跑原向导，填机器人当前地址。安装记录匹配时，预览会显示 `Environment: resume .../envs/collector_retry/bin/python`。只在这个副本中更换不匹配的 TorchAudio，以及 Streamlit 不接受的 PyArrow；**不要在 `robot_env_v3` 里执行 pip**。以最终出现的 `VERIFIED` 为准，不是看到 pip 的 `Successfully installed` 就结束。如果预期续装但显示 `create`，先按回车取消，核对安装记录。
 
 <a id="existing-robot"></a>
 ## 2B. 老机器人：保留数据升级
@@ -111,17 +111,25 @@ python3 scripts/deploy_collector.py --dry-run
 python3 scripts/deploy_collector.py --advanced --shell
 ```
 
-只有需要手动覆盖型号、ROS 域、相机接口、环境名、后端、克隆源、辅助 Python 或存储位置时才用 `--advanced`。`--identity` 可指定电脑上其他私钥。见[完整参数手册](PARAMETER_REFERENCE_zh.md)。SSH、Git 和包管理器原生输出保留其自身语言。
+只有需要手动覆盖型号、ROS 域、相机接口、环境名、后端、克隆源、辅助 Python 或存储位置时才用 `--advanced`。`--identity` 可指定电脑上其他私钥。见[完整参数手册](PARAMETER_REFERENCE_zh.md)。向导、环境安装器和遥操自检的终端提示均为英文。
 
 <a id="after-install"></a>
 ## 3. 先验部署，再验真实输入
 
-向导在**激活版本之前**验证代码和环境，不会启动相机或发运动指令。下面的真机检查是另外的步骤，**不会自动执行**，需空闲机器人。用 `--shell` 时仍在当前终端，无须额外 SSH；未加则可用上面的 `--mode connect --shell`。先确认终端所属主机和提交：
+向导在**激活版本之前**验证代码和环境，不会启动相机或发运动指令。版本激活后自动监听遥操话题 5 秒。下面的相机与实际录制验收另做，需要空闲机器人。用 `--shell` 时仍在当前终端，无须额外 SSH；未加则可用上面的 `--mode connect --shell`。先确认终端所属主机和提交：
 
 ```bash
 hostname
 git -C "$HOME/CB_Autolife_Data_Collector" rev-parse HEAD
 ```
+
+**只复测遥操输入（电脑终端，不重装）：**
+
+```bash
+python3 scripts/deploy_collector.py --check-teleop --teleop-seconds 10
+```
+
+按提示填机器人地址并核对主机编号。`state` 是双臂和夹爪实测值；`targets` 是同一状态包中的控制目标，数值变化范围只统计双臂，不把夹爪实测值当成专家指令。`factory_buttons` 是原厂输入，`v4_buttons` 是可选的 V4 公共输入。`OBSERVED` 表示窗口内持续收到了近期、格式可解析的消息，不是控制权或真实运动的证明。没有手柄、数据格式不对、只有单包或信号已过期会分开显示；`NOT VERIFIED` 不影响安装。要核对示教对应的动作目标，可在下一次正常遥操时重测。不发送控制指令、不启动录制，也不自动切到 VR 或 DAgger。
 
 <a id="live-input"></a>
 

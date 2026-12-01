@@ -23,10 +23,10 @@ import tempfile
 
 if __package__:
     from ._clone_packages import BASE_ARROW
-    from .deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
+    from .deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
 else:
     from _clone_packages import BASE_ARROW
-    from deploy_env_state import PROTECTED, can_resume, marker_for, prefix_id, private_python, receipt
+    from deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
@@ -44,6 +44,9 @@ def parse_args(argv=None):
     parser.add_argument('--conda', type=Path, help='Conda executable; otherwise use CONDA_EXE, PATH or common home installations.')
     parser.add_argument('--ros-setup', type=Path, default=Path('/opt/ros/jazzy/setup.bash'),
                         help='Existing Jazzy setup.bash; ROS and drivers are not installed.')
+    parser.add_argument('--package-access', choices=('site', 'offline'),
+                        help='site authorizes missing packages from configured sources; offline permits local packages only. '
+                             'Default: ask before downloads. An offline Conda policy always wins.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--resume', action='store_true', help='Resume only an incomplete install owned by this script, with the same options.')
     mode.add_argument('--check', action='store_true', help='Check an existing environment without installing or configuring packages.')
@@ -115,64 +118,54 @@ def run(command, *, env=None, diagnose_clone=False):
                 print(line, end='', flush=True)
             if code := proc.wait():
                 if miss and not other_failure:
-                    print('部分克隆包未缓存 / Some clone packages are not in the local cache.', flush=True)
                     raise CloneCacheMiss('Conda clone cache is incomplete.')
                 raise subprocess.CalledProcessError(code, command)
         return
     return subprocess.run(list(map(str, command)), check=True, env=env)
 
 
-def approve_download(conda):
-    policy = json.loads(subprocess.check_output([str(conda), 'config', '--show', 'offline', '--json'],
-                                                text=True, timeout=20))
-    if policy.get('offline') is not False:
-        raise RuntimeError('站点 Conda 配置为离线或无法核实；请补齐缓存 / Conda offline policy: supply cached packages. No download attempted.')
+def confirm_package_access(conda, requested, preview):
+    policy = package_access(conda)
+    if policy == 'offline' or requested == 'offline':
+        return 'offline'
+    if requested == 'site' or preview:
+        return 'site'
     if not sys.stdin.isatty():
-        raise RuntimeError('缺少克隆包且没有交互终端 / Clone cache incomplete; rerun in an interactive terminal to authorize downloads.')
-    while True:
-        try:
-            reply = input('允许机器人从原 Conda 源补包？输入 download；回车取消。\n'
-                          'Download the missing clone packages from the original Conda channels? [download/stop, default stop]: ').strip().lower()
-        except EOFError:
-            reply = ''
-        if reply == 'download':
-            return
-        if reply in ('', 'stop'):
-            raise RuntimeError('未授权联网补包，部署已停止 / No clone download authorized; rerun the same wizard when ready.')
+        raise RuntimeError('Package downloads require confirmation: use --package-access site or offline.')
+    try:
+        reply = input('Use the local cache and download missing packages from configured sources? '
+                      '[download/offline, Enter cancels]: ').strip().lower()
+    except EOFError:
+        reply = ''
+    if reply not in ('download', 'offline'):
+        raise RuntimeError('Cancelled before installing packages.')
+    return 'site' if reply == 'download' else 'offline'
 
 
-def create_environment(command, prefix, clone):
-    for offline in (True, False):
-        # Conda can copy untracked SDK files *before* discovering a cache miss.
-        # Each attempt starts in a directory we just created, never in a partial one.
-        prefix.mkdir(mode=0o700)
-        owned = prefix_id(prefix)
-        try:
-            if clone and offline:
-                run(command, diagnose_clone=True)
+def create_environment(command, prefix):
+    # One attempt. Conda already reuses its package cache in normal clone mode.
+    # Preserve any untracked SDK files copied before a genuine failure.
+    prefix.mkdir(mode=0o700)
+    owned = prefix_id(prefix)
+    try:
+        run(command, diagnose_clone='--offline' in command)
+        if prefix_id(prefix) != owned or not private_python(prefix):
+            raise RuntimeError('Conda did not create the expected Python environment.')
+        return owned
+    except Exception as exc:
+        if os.path.lexists(prefix):
+            if prefix_id(prefix) != owned:
+                raise RuntimeError('Target changed during creation; left untouched.') from exc
+            if any(prefix.iterdir()):
+                saved = Path(tempfile.mkdtemp(prefix=f'.collector-incomplete-{prefix.name}-', dir=prefix.parent)) / 'prefix'
+                prefix.rename(saved)
+                print(f'Partial environment preserved: {saved}', flush=True)
             else:
-                run([arg for arg in command if arg != '--offline'] if clone else command)
-            if prefix_id(prefix) != owned or not private_python(prefix):
-                raise RuntimeError('创建的环境与目标不符 / Conda did not create the expected Python environment.')
-            return owned
-        # On an operator interrupt the Conda child might still be unwinding.
-        # Leave its path in place; the next wizard preserves ambiguous targets.
-        except Exception as exc:
-            if os.path.lexists(prefix):
-                if prefix_id(prefix) != owned:
-                    raise RuntimeError('环境目录在安装时被替换，保留原样 / Target changed during creation; left untouched.') from exc
-                if any(prefix.iterdir()):
-                    saved = Path(tempfile.mkdtemp(prefix=f'.collector-incomplete-{prefix.name}-', dir=prefix.parent)) / 'prefix'
-                    prefix.rename(saved)
-                    print(f'已保留本次未完成的克隆 / Partial environment preserved: {saved}', flush=True)
-                else:
-                    prefix.rmdir()
-            if not (clone and offline and isinstance(exc, CloneCacheMiss)):
-                if clone and not offline and isinstance(exc, subprocess.CalledProcessError):
-                    raise RuntimeError('联网克隆失败，未启用环境。检查上方 Conda 错误和包源可达性后重跑同一向导。 / '
-                                       'Clone with downloads allowed failed. Check the Conda error and channel access, then rerun the same wizard.') from exc
-                raise
-            approve_download(command[0])
+                prefix.rmdir()
+        if isinstance(exc, CloneCacheMiss):
+            raise RuntimeError('Offline cache incomplete. Supply the missing Conda packages locally and rerun; '
+                               'no download attempted.') from None
+        raise
 
 
 def atomic_json(path, payload):
@@ -187,11 +180,11 @@ def atomic_json(path, payload):
         Path(temporary).unlink(missing_ok=True)
 
 
-def install_commands(conda, prefix, backend, source, *, profile=None):
+def install_commands(conda, prefix, backend, source, *, profile=None, offline=False):
     flavor = 'cu126' if backend == 'nvjpeg' else 'cpu'
     torch_pins = [f'torch==2.7.1+{flavor}', f'torchvision==0.22.1+{flavor}']
     create = [conda, 'create', '-y', '-p', prefix]
-    create += ['--clone', source, '--offline'] if source else ['python=3.12', 'pip', '--no-default-packages']
+    create += ['--clone', source] if source else ['python=3.12', 'pip', '--no-default-packages']
     pip = [prefix / 'bin/python', '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check']
     packages = list(PACKAGES)
     if profile is not None:
@@ -204,8 +197,24 @@ def install_commands(conda, prefix, backend, source, *, profile=None):
         # the existing package mirrors. The original request spec stays unchanged.
         pip[1:1] = ['-I', '-B']
         pip += ['--no-user', '--prefix', prefix]
+    index = ['--index-url', f'https://download.pytorch.org/whl/{flavor}']
+    if offline:
+        create.append('--offline')
+        # No indexes, sdists, dependency URLs, or user pip configuration. Only
+        # already installed wheels or explicitly supplied local wheels are eligible.
+        pip += ['--no-index', '--no-deps', '--only-binary=:all:']
+        wanted = {tuple(pin.lower().replace('-', '_').split('==')) for pin in (*packages, *torch_pins)}
+        for directory in shlex.split(os.environ.get('PIP_FIND_LINKS', '')):
+            if not Path(directory).is_absolute() or not Path(directory).is_dir():
+                raise ValueError('Offline PIP_FIND_LINKS accepts only existing absolute local wheel directories.')
+            # Passing the directory itself would also make its HTML indexes
+            # eligible. Advertise only reviewed package/version pairs as files.
+            for file in sorted(Path(directory).glob('*.whl')):
+                if tuple(file.name.lower().split('-', 2)[:2]) in wanted and file.is_file():
+                    pip += ['--find-links', str(file)]
+        index = []
     return [create,
-            pip + torch_pins + ['--index-url', f'https://download.pytorch.org/whl/{flavor}'],
+            pip + torch_pins + index,
             pip + packages + torch_pins]
 
 
@@ -256,7 +265,7 @@ def probe(backend, expected=None):
             expected_versions.update(torch=f'2.7.1+{flavor}', torchvision=f'0.22.1+{flavor}', torchaudio=f'2.7.1+{flavor}')
         extras = {name: version(name) for name in expected_versions}
         if extras != expected_versions:
-            raise RuntimeError(f'采集副本依赖版本不符 / Clone package mismatch: {extras}; expected {expected_versions}')
+            raise RuntimeError(f'Clone package mismatch: {extras}; expected {expected_versions}')
     logging.basicConfig(level=logging.INFO)
     decoder = select_jpeg_decoder('nvjpeg' if backend == 'nvjpeg' else 'opencv',
                                   'cuda:0', logging.getLogger('collector-setup'))
@@ -295,6 +304,7 @@ def probe(backend, expected=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    os.environ.update(LC_ALL='C.UTF-8', LANGUAGE='en')
     if args._probe:
         probe(args._probe, args._expected)
         return
@@ -324,23 +334,26 @@ def main(argv=None):
                    'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'], text=True).strip()
         if version != '3.12':
             raise RuntimeError('Clone source must use Python 3.12 for ROS 2 Jazzy; use a fresh install instead.')
-    # spec describes the operator's original request (including 6f7af47
-    # receipts). Record the clone-specific pins separately before mutating pip.
+    # Bind ownership to the request, not to transient cache or network access.
     commands = install_commands(conda, prefix, backend, source)
     marker = marker_for(prefix)
-    spec = dict(version=1, prefix=str(prefix), backend=backend, clone=str(source) if source else None,
+    spec = dict(version=2, prefix=str(prefix), backend=backend, clone=str(source) if source else None,
                 ros_setup=str(args.ros_setup.resolve()),
                 commands=[[str(value) for value in command] for command in commands])
     # Lists round-trip through JSON, so normalize before comparing resumes.
     spec = json.loads(json.dumps(spec))
+    access = confirm_package_access(conda, args.package_access, args.dry_run)
+    print('Package access: ' + ('OFFLINE (local packages only).' if access == 'offline' else
+                               'SITE (reuse cache; download missing packages).'), flush=True)
+    commands = install_commands(conda, prefix, backend, source, offline=access == 'offline')
     if args.dry_run:
         if prefix.exists() or marker.exists():
             raise RuntimeError('Target exists; choose another --name or use --check')
-        print(json.dumps(spec, indent=2))
+        print(f'Plan only: environment={prefix}, backend={backend}, clone={source or "-"}.')
         for command in commands:
             print(shlex.join(map(str, command)))
         if source:
-            print('克隆完成后按副本实际包选择 TorchAudio/PyArrow / Inherited wheels are checked after clone creation.')
+            print('Inherited wheels are checked after clone creation.')
         print('Then: pip check, isolated synthetic probe, configure LEROBOT_PY for this environment only.')
         return
     required_gb = 16 if backend == 'nvjpeg' else 6
@@ -357,6 +370,14 @@ def main(argv=None):
             raise RuntimeError(f'Another installer is using {prefix}') from exc
         record = receipt(prefix)
         if args.resume:
+            # Accept only the exact legacy manifest, including its historical
+            # unconditional --offline clone. Never run that manifest verbatim.
+            if record and record['spec'].get('version') == 1:
+                legacy = dict(spec, version=1, commands=[list(c) for c in spec['commands']])
+                if source:
+                    legacy['commands'][0].append('--offline')
+                if record['spec'] == legacy:
+                    spec = legacy
             if (not record or record.get('spec') != spec or record['status'] == 'ready' or
                     record.get('recovery_for') != args.recovery_for or not can_resume(prefix, record)):
                 raise RuntimeError('--resume requires an incomplete install owned by this script with identical options')
@@ -370,19 +391,22 @@ def main(argv=None):
         atomic_json(marker, state)
         try:
             if state['stage'] == 'create':
-                owned = create_environment(commands[0], prefix, source)
+                owned = create_environment(commands[0], prefix)
                 state.update(stage='packages', prefix_id=owned)
                 atomic_json(marker, state)
-            env = profile = None
+            env = {k: v for k, v in os.environ.items() if k not in
+                   ('PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE', 'PIP_TARGET', 'PIP_PREFIX', 'PIP_ROOT', 'PIP_USER')}
+            if access == 'offline':
+                env = {k: v for k, v in env.items() if not k.startswith('PIP_')}
+                env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX='1', PIP_DISABLE_PIP_VERSION_CHECK='1')
+            profile = None
             if source is not None:
-                env = {k: v for k, v in os.environ.items() if k not in
-                       ('PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE', 'PIP_TARGET', 'PIP_PREFIX', 'PIP_ROOT', 'PIP_USER')}
                 profile = clone_profile(prefix, state.get('clone_packages'), env)
-                commands = install_commands(conda, prefix, backend, source, profile=profile)
+                commands = install_commands(conda, prefix, backend, source, profile=profile, offline=access == 'offline')
                 state['clone_packages'] = profile
                 atomic_json(marker, state)
                 audio = ('2.7.1+cu126' if backend == 'nvjpeg' else '2.7.1+cpu') if profile['torchaudio'] else '-'
-                print(f"采集副本依赖 / Clone packages: PyArrow={profile['pyarrow']}, "
+                print(f"Clone packages: PyArrow={profile['pyarrow']}, "
                       f"TorchAudio={audio}, Streamlit={profile['streamlit'] or '-'}", flush=True)
             for command in commands[1:]:
                 run(command, env=env)

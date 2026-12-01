@@ -25,7 +25,7 @@ class EnvironmentSetupTest(unittest.TestCase):
         self.ros.touch()
         self.prefix = self.base / 'envs' / 'test_collector'
         self.marker = self.base / 'envs' / '.collector-setup-test_collector.json'
-        self.args = ['--name', 'test_collector', '--backend', 'cpu', '--ros-setup', str(self.ros)]
+        self.args = ['--package-access', 'site', '--name', 'test_collector', '--backend', 'cpu', '--ros-setup', str(self.ros)]
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -35,6 +35,7 @@ class EnvironmentSetupTest(unittest.TestCase):
         # Installer logic must not depend on the host /tmp filesystem capacity.
         self.stack.enter_context(patch.object(setup.shutil, 'disk_usage', return_value=Mock(free=100 * 1024**3)))
         self.output = self.stack.enter_context(patch.object(setup.subprocess, 'check_output', return_value=str(self.base)))
+        self.policy = self.stack.enter_context(patch.object(setup, 'package_access', return_value='site'))
         self.calls = []
         self.runner = self.stack.enter_context(patch.object(setup, 'run', side_effect=self.command))
         self.checker = self.stack.enter_context(patch.object(setup, 'check_environment'))
@@ -139,8 +140,8 @@ class EnvironmentSetupTest(unittest.TestCase):
         (source / 'bin/python').touch()
         self.output.side_effect = [str(self.base), '3.12']
         setup.main(self.args + ['--clone', 'lerobot'])
-        self.assertIn('--offline', self.calls[0])
-        self.assertEqual(self.calls[0][-2:], [str(source), '--offline'])
+        self.assertNotIn('--offline', self.calls[0])
+        self.assertEqual(self.calls[0][-2:], ['--clone', str(source)])
         self.assertTrue((source / 'bin/python').exists())
         self.assertTrue(all(str(source / 'bin/python') not in command for command in self.calls))
 
@@ -157,57 +158,54 @@ class EnvironmentSetupTest(unittest.TestCase):
         if '--offline' in cmd:
             raise setup.CloneCacheMiss('OfflineError: EnforceUnusedAdapter')
 
-    def test_cache_miss_prompts_once_then_downloads_without_touching_source(self):
+    def test_online_clone_is_one_normal_attempt_without_an_offline_failure(self):
         args = self.clone_fixture()
         self.runner.side_effect = self.cold_cache
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='download') as ask:
+        with patch('builtins.input', side_effect=AssertionError):
             setup.main(args)
-        ask.assert_called_once()
-        creates = [c for c in self.calls if 'create' in c]
-        self.assertEqual(len(creates), 2)
-        self.assertEqual(creates[0], creates[1] + ['--offline'])
-        self.assertEqual(json.loads(self.marker.read_text())['status'], 'ready')
+        self.assertEqual(sum('create' in cmd for cmd in self.calls), 1)
+        self.assertNotIn('--offline', self.calls[0])
         self.assertEqual((self.base / 'envs/robot_env_v3/bin/python').read_text(), 'vendor Python - never change')
 
-    def test_decline_preserves_partial_and_same_name_retry_never_skips_create(self):
+    def test_offline_missing_cache_preserves_partial_without_online_retry(self):
         args = self.clone_fixture()
+        self.policy.return_value = 'offline'
         self.runner.side_effect = self.cold_cache
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value=''), self.assertRaisesRegex(RuntimeError, 'No clone download'):
+        with patch('builtins.input', side_effect=AssertionError), self.assertRaisesRegex(RuntimeError, 'Offline cache incomplete'):
             setup.main(args)
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.prefix.exists())
         self.assertEqual(json.loads(self.marker.read_text())['stage'], 'create')
         self.assertEqual(len(list(self.prefix.parent.glob('.collector-incomplete-*/prefix/bin/python'))), 1)
         self.calls.clear()
-        self.runner.side_effect = self.command  # Site subsequently supplied the cache.
-        with patch('builtins.input', side_effect=AssertionError):
-            setup.main(args + ['--resume'])
+        self.runner.side_effect = self.command
+        setup.main(args + ['--resume'])
         self.assertIn('--offline', self.calls[0])
+        for cmd in self.calls[1:3]:
+            self.assertIn('--no-index', cmd)
+            self.assertIn('--no-deps', cmd)
+            self.assertNotIn('--index-url', cmd)
         self.assertEqual(json.loads(self.marker.read_text())['status'], 'ready')
 
-    def test_network_failure_stops_before_pip_and_does_not_loop(self):
+    def test_network_failure_is_not_retried_or_hidden(self):
         args = self.clone_fixture()
-        def disconnected(cmd, **kw):
-            self.cold_cache(cmd, **kw)
-            raise subprocess.CalledProcessError(1, cmd)
-        self.runner.side_effect = disconnected
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='download') as ask, self.assertRaisesRegex(RuntimeError, 'channel access'):
+        self.runner.side_effect = subprocess.CalledProcessError(1, ['conda', 'create'])
+        with self.assertRaises(subprocess.CalledProcessError):
             setup.main(args)
-        ask.assert_called_once()
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.runner.call_count, 1)
         self.checker.assert_not_called()
         self.assertFalse(self.prefix.exists())
-        self.assertEqual(json.loads(self.marker.read_text())['status'], 'failed')
 
     def test_367_v1_failed_marker_without_a_prefix_recovers_same_environment_name(self):
         args = self.clone_fixture()
         source = self.base / 'envs/robot_env_v3'
         cmds = setup.install_commands(self.base/'bin/conda', self.prefix, 'cpu', source)
+        cmds[0].append('--offline')  # Exact original v1 manifest, not the new execution plan.
         v1 = dict(version=1, prefix=str(self.prefix), backend='cpu', clone=str(source),
                   ros_setup=str(self.ros.resolve()), commands=[list(map(str, cmd)) for cmd in cmds])
         setup.atomic_json(self.marker, {'spec': v1, 'status': 'failed'})
         setup.main(args + ['--resume'])
-        self.assertIn('--offline', self.calls[0])
+        self.assertNotIn('--offline', self.calls[0])
         record = json.loads(self.marker.read_text())
         self.assertEqual((record['status'], record['spec']['prefix']), ('ready', str(self.prefix)))
 
@@ -237,15 +235,26 @@ class EnvironmentSetupTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'incomplete install'):
             setup.main(args + ['--resume'])
 
-    def test_site_offline_policy_and_noninteractive_session_never_authorize_download(self):
-        with patch('builtins.input', side_effect=AssertionError):
-            for policy, tty, message in ((True, True, 'offline policy'), (False, False, 'interactive terminal')):
-                with self.subTest(policy=policy, tty=tty), patch.object(sys.stdin, 'isatty', return_value=tty):
-                    self.output.return_value = json.dumps({'offline': policy})
-                    with self.assertRaisesRegex(RuntimeError, message):
-                        setup.approve_download(self.base / 'bin/conda')
+    def test_direct_helper_does_not_authorize_downloads_implicitly(self):
+        with patch('builtins.input', side_effect=AssertionError), patch.object(sys.stdin, 'isatty', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'confirmation'):
+                setup.confirm_package_access('/conda', None, False)
+        for answer, policy in [('download', 'site'), ('offline', 'offline'), ('', None)]:
+            with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value=answer):
+                if policy:
+                    self.assertEqual(setup.confirm_package_access('/conda', None, False), policy)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'Cancelled'):
+                        setup.confirm_package_access('/conda', None, False)
 
-    def test_only_explicit_conda_cache_errors_trigger_a_prompt(self):
+    def test_unreadable_offline_policy_never_authorizes_an_install(self):
+        from scripts.deploy_env_state import package_access
+        for raw in ('{}', 'invalid JSON', '{"offline": "false"}'):
+            self.output.return_value = raw
+            with self.assertRaisesRegex(ValueError, 'no package operation'):
+                package_access('/conda')
+
+    def test_only_explicit_conda_cache_errors_are_collapsed(self):
         for text, error in [('OfflineError: EnforceUnusedAdapter called with url', setup.CloneCacheMiss),
                             ('Permission denied: /tmp/OfflineError/package', subprocess.CalledProcessError)]:
             with self.subTest(text=text), self.assertRaises(error):
@@ -265,7 +274,7 @@ class EnvironmentSetupTest(unittest.TestCase):
                 self.assertNotIn(diagnostic, out)
                 self.assertNotIn(setup.CACHE_DETAIL, out)
                 self.assertIn('progress is visible', out)
-                self.assertEqual(out.count('Some clone packages'), 0 if extra else 1)
+                self.assertEqual(out.count('Some clone packages'), 0)
                 self.assertLess(len(out.splitlines()), 8)
                 if extra:
                     self.assertIn(extra, out)

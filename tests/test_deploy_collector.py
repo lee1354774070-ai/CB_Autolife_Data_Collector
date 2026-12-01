@@ -1,5 +1,5 @@
 """Exercise the installer/upgrade contract with disposable homes and real Git. No robot/network."""
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import fcntl
 import hashlib
 import io
@@ -57,7 +57,7 @@ class ReleaseTests(unittest.TestCase):
         (self.src / 'start_lerobot_official_collect.sh').write_text('test "$1" = --help\n')
         (self.home / 'conda/bin').mkdir(parents=True)
         self.conda = self.home / 'conda/bin/conda'
-        self.conda.write_text('#!/bin/sh\nprintf "%s\\n" "$HOME/conda"\n')
+        self.conda.write_text('#!/bin/sh\nif [ "$1" = config ]; then echo \'{"offline":false}\'; else printf "%s\\n" "$HOME/conda"; fi\n')
         self.conda.chmod(0o700)
         env = patch.dict(os.environ, HOME=str(self.home), GIT_CONFIG_GLOBAL=os.devnull,
                          GIT_CONFIG_NOSYSTEM='1', GIT_OPTIONAL_LOCKS='0', PYTHONDONTWRITEBYTECODE='1')
@@ -233,6 +233,10 @@ class ReleaseTests(unittest.TestCase):
                 except ValueError as exc:
                     return {'error':str(exc)}
             if stage == 'plan': return target.plan(payload)
+            if stage == 'teleop':
+                self.assertTrue(stream.read().startswith(b'"""Observe'))
+                self.assertEqual(payload['robot_id'], '999')
+                return
             if stage == 'enroll':
                 self.assertEqual(target.plan(payload),payload['approved'])
                 with patch.object(target.os,'getuid',return_value=self.home.stat().st_uid):
@@ -242,11 +246,11 @@ class ReleaseTests(unittest.TestCase):
                 target.apply_release(payload,payload['approved'],stream)
         def answers(prompt):
             prompts.append(prompt)
-            if '机器人地址' in prompt: return 'demo@example.invalid:2222'
-            if '已有部署' in prompt: return 'upgrade'
-            if '数据父目录' in prompt: return str(self.data)
-            if '确认使用本地盘' in prompt: return 'local'
-            if '核实目标' in prompt: return 'autolife-robot-999/999'
+            if 'Robot address' in prompt: return 'demo@example.invalid:2222'
+            if 'Existing deployment' in prompt: return 'upgrade'
+            if 'Data parent' in prompt: return str(self.data)
+            if 'Accept local storage' in prompt: return 'local'
+            if 'to confirm' in prompt: return 'autolife-robot-999/999'
             return ''
         @contextmanager
         def login(conn):
@@ -262,10 +266,49 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
         self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
-        self.assertFalse(any('型号' in p or 'ROS 域' in p or '采集环境名' in p for p in prompts))
+        self.assertFalse(any('Chassis model' in p or 'ROS domain' in p or 'Recorder environment name' in p for p in prompts))
         self.assertEqual(target.site(self.config)[0]['ROS_DOMAIN_ID'], '13')
         self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(self.home/'collector_data'))
-        self.assertFalse(any('数据父目录' in p for p in prompts))
+        self.assertFalse(any('Data parent' in p for p in prompts))
+
+    def test_standalone_teleop_streams_only_probe_even_on_an_older_release(self):
+        self.apply()
+        # This disposable previous release does not contain check_teleop.py.
+        # A quiet setup helper emulates the vendor ROS shell (no hardware).
+        helper = self.dest / 'scripts/source_ros_env.sh'
+        helper.write_text('export RMW_IMPLEMENTATION=placeholder\n')
+        command('git', '-C', self.dest, 'add', 'scripts/source_ros_env.sh')
+        command('git', '-C', self.dest, '-c', 'user.name=Offline', '-c', 'user.email=test@local.invalid',
+                'commit', '-qm', 'fixture ROS setup')
+        with self.config.open('a') as cfg:
+            cfg.write('export VR_INPUT_TOPIC=/custom_buttons\nexport RMW_IMPLEMENTATION=selected_rmw\n')
+        phases = []
+        def transport(conn, phase, req, stream=None):
+            phases.append(phase)
+            if phase == 'identity':
+                return target.identity(req)
+            self.assertEqual(phase, 'teleop')
+            self.assertEqual(stream.read(), wizard.TELEOP_PROBE.read_bytes())
+            self.assertEqual(req['teleop_seconds'], 1)
+            check = (b'import os,sys; assert os.environ["VR_INPUT_TOPIC"] == "/custom_buttons"; '
+                     b'assert os.environ["RMW_IMPLEMENTATION"] == "selected_rmw"; '
+                     b'assert sys.argv[1:] == ["--robot-id","999","--domain","0","--seconds","1"]')
+            target.check_teleop(req, check)
+        with patch.object(wizard.Connection, 'login', return_value=nullcontext()), \
+             patch.object(wizard.Connection, 'worker', transport), patch.object(sys.stdin, 'isatty', return_value=True), \
+             patch('builtins.input', return_value='autolife-robot-999/999'), redirect_stdout(io.StringIO()):
+            wizard.main(['--host','demo@example.invalid','--check-teleop','--teleop-seconds','1'])
+        self.assertEqual(phases, ['identity','teleop'])
+        self.assertFalse((self.home/'.ssh/authorized_keys').exists())
+        self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+
+    def test_access_only_and_invalid_options_do_not_start_ros_or_ssh(self):
+        with patch.object(wizard.Connection,'login',side_effect=AssertionError), redirect_stdout(io.StringIO()):
+            wizard.main(['--dry-run', '--check-teleop', '--teleop-seconds', '1'])
+            for args in (['--check-teleop','--shell'], ['--mode','connect','--check-teleop'],
+                         ['--teleop-seconds','31'], ['--teleop-seconds','0']):
+                with self.assertRaises(SystemExit):
+                    wizard.arguments(args)
 
     def test_unmounted_nas_and_home_directory_created_only_after_approval_before_setup(self):
         with self.assertRaisesRegex(ValueError, 'missing mount'):
@@ -511,7 +554,7 @@ class AuthenticationTests(unittest.TestCase):
             for anchor in ('wizard','new-robot','existing-robot','existing-access','after-install','live-input','stationary'):
                 self.assertIn(f'id="{anchor}"', guide)
             for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--advanced','--identity',
-                        '--conda','--prepare-key','--dry-run'):
+                        '--conda','--prepare-key','--dry-run','--check-teleop','--teleop-seconds'):
                 self.assertIn(f'`{opt}`', ref)
             for code in re.findall(r'^```bash\n(.*?)^```', guide, re.S|re.M):
                 subprocess.run(['bash','-n'],input=code,text=True,check=True)

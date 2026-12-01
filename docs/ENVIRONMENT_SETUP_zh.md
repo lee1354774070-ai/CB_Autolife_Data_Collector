@@ -38,7 +38,7 @@ python3 scripts/setup_collector_env.py --help
 
 **已有同名环境不会被覆盖。** 同名环境不能同时运行两个安装程序。`base`、`lerobot`、`robot_env`、`robot_env_v3`、`cuda_env` 只允许 `--check`，不允许作为安装目标。
 
-克隆先用 Conda 原生离线缓存。重复缺包信息会合并为一条提示，这本身不是部署失败。只有确认缓存缺包才在当前终端询问：输入 `download` 允许补包一次，回车或 `stop` 停止。显式离线策略、非交互运行或权限等其他错误不会触发联网。补包失败或 `pip check` 检出依赖冲突都会停止部署，并显示具体错误。
+部署预览先显示 `Package access`。站点允许联网时，确认后只做一次普通 Conda 克隆，复用缓存、缺包才下载；不再先做会报错的离线试克隆。单独运行本工具时，联网前选择 `download` 或 `offline`，回车取消；非交互可明确传 `--package-access site` 或 `--package-access offline`。站点强制离线时不能覆盖：Conda 只用本地缓存，pip 只用已安装的软件包或 `PIP_FIND_LINKS` 指定的本地绝对目录中的固定版本 wheel，不查网络索引、不构建源码或下载间接依赖。离线站点须预备间接依赖，仍由 `pip check` 全量检查。缓存缺包只提示一次；磁盘、权限、包源和校验的真实错误仍会显示。
 
 部署失败优先按[电脑端向导的恢复流程](NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)重试。单独使用本工具时，仅对本工具创建、参数完全相同的失败环境，在原命令后加 `--resume`。有完整创建回执才跳过克隆；若创建失败且目标不存在就重新创建。无法证明完整的旧目录不会修改。本次尝试新产生的非空残留保存在终端显示的 `.collector-incomplete-*/prefix`，不是已启用环境，但会占用磁盘空间。
 

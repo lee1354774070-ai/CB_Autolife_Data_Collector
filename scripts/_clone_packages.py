@@ -46,7 +46,7 @@ def select_profile(audio, streamlit, saved=None):
              (not isinstance(saved['streamlit'], str) or str(Version(saved['streamlit'])) != saved['streamlit'])) or
             (audio and not saved['torchaudio']) or
             (web is not None and (web != saved['streamlit'] or arrow != saved['pyarrow']))):
-        raise ValueError('采集环境与依赖记录不符 / Clone dependencies changed; not modifying the environment.')
+        raise ValueError('Clone dependencies changed; not modifying the environment.')
     return saved
 
 
@@ -54,7 +54,7 @@ def inspect(prefix, saved=None):
     if (Path(sys.prefix).resolve() != prefix or
             any(not Path(sysconfig.get_path(key)).resolve().is_relative_to(prefix)
                 for key in ('purelib', 'platlib', 'scripts'))):
-        raise ValueError('当前解释器不属于采集副本 / Interpreter or package paths are outside the approved clone.')
+        raise ValueError('Interpreter or package paths are outside the approved clone.')
     # --prefix/--no-user in the installer constrain the normal install scheme.
     # A separate target/root from pip.conf can redirect it; keep index/mirror
     # settings but fail closed on these destinations. Never print config secrets.
@@ -84,4 +84,4 @@ if __name__ == '__main__':
     try:
         print(json.dumps(inspect(Path(sys.argv[1]).resolve(), json.loads(sys.argv[2]))))
     except (OSError, ValueError, TypeError, ImportError) as exc:
-        sys.exit(f'依赖核验失败 / Clone dependency check failed: {exc}')
+        sys.exit(f'Clone dependency check failed: {exc}')

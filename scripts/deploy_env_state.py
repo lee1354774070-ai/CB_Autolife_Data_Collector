@@ -2,9 +2,23 @@
 import json
 import os
 import stat
+import subprocess
 
 
 PROTECTED = {'base', 'lerobot', 'robot_env', 'robot_env_v3', 'cuda_env'}
+
+
+def package_access(conda):
+    """Read effective Conda configuration (including CONDA_OFFLINE); never probe the network."""
+    try:
+        raw = subprocess.check_output([str(conda), 'config', '--show', 'offline', '--json'],
+                                      text=True, timeout=15)
+        offline = json.loads(raw)['offline']
+        if type(offline) is bool:
+            return 'offline' if offline else 'site'
+    except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
+    raise ValueError('Cannot verify the Conda offline policy; no package operation is authorized.')
 
 
 def marker_for(prefix):
@@ -20,18 +34,18 @@ def receipt(prefix):
     with os.fdopen(fd, 'rb') as stream:
         st = os.fstat(stream.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022 or st.st_size > 65536:
-            raise ValueError(f'安装记录不安全 / Unsafe install receipt: {path}')
+            raise ValueError(f'Unsafe install receipt: {path}')
         record = json.load(stream)
     if (not isinstance(record, dict) or record.get('status') not in ('ready', 'installing', 'failed') or
             not isinstance(record.get('spec'), dict) or record['spec'].get('prefix') != str(prefix)):
-        raise ValueError(f'安装记录与目标不符 / Install receipt does not match target: {path}')
+        raise ValueError(f'Install receipt does not match target: {path}')
     return record
 
 
 def prefix_id(prefix):
     st = prefix.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
-        raise ValueError(f'环境目录归属不明确 / Not an owned environment directory: {prefix}')
+        raise ValueError(f'Not an owned environment directory: {prefix}')
     return [st.st_dev, st.st_ino]
 
 
@@ -63,4 +77,4 @@ def install_target(prefix):
         if (past and past.get('recovery_for') == str(prefix) and
                 (past['status'] == 'ready' or can_resume(candidate, past))):
             return name
-    raise ValueError('没有可用的恢复环境名 / No unused recovery environment name.')
+    raise ValueError('No unused recovery environment name.')

@@ -83,7 +83,7 @@ class OldReceiptPipTests(unittest.TestCase):
             ros.touch()
             conda = base / 'conda'
             # A second clone, even if attempted by mistake, cannot succeed.
-            conda.write_text('#!/bin/sh\ncase "$1 $2" in "info --base") dirname "$0";; "env config") exit 0;; *) exit 91;; esac\n')
+            conda.write_text('#!/bin/sh\ncase "$1 $2" in "config --show") echo \'{"offline":false}\';; "info --base") dirname "$0";; "env config") exit 0;; *) exit 91;; esac\n')
             conda.chmod(0o700)
             house = base / 'wheels'
             house.mkdir()
@@ -116,7 +116,7 @@ class OldReceiptPipTests(unittest.TestCase):
             self.assertIn('torchaudio 2.9.1+cu130', initial.stdout)
             self.assertIn('streamlit 1.66.1', initial.stdout)
 
-            args = ['--conda', str(conda), '--resume', '--clone', str(vendor), '--name', prefix.name,
+            args = ['--package-access', 'site', '--conda', str(conda), '--resume', '--clone', str(vendor), '--name', prefix.name,
                     '--ros-setup', str(ros), '--backend', 'nvjpeg', '--recovery-for', str(original)]
             expected = dict(torchaudio=True, streamlit='1.66.1', pyarrow='25.0.1')
             probes = []
@@ -142,7 +142,14 @@ class OldReceiptPipTests(unittest.TestCase):
             self.assertEqual(setup.receipt(prefix)['clone_packages'], expected)
             self.assertFalse(probes)
             run([py, '-m', 'pip', 'uninstall', '-y', 'unrelated'], check=True, capture_output=True)
-            setup.main(args)
+            # The same owned receipt must also work under a newly stricter policy.
+            # Real pip can use only our local wheels; inherited pip destinations and
+            # requirements must not leak into an explicitly offline install.
+            offline_args = list(args)
+            offline_args[offline_args.index('--package-access') + 1] = 'offline'
+            run([py, '-m', 'pip', 'uninstall', '-y', 'torchaudio'], check=True, capture_output=True)
+            with patch.dict(os.environ, PIP_REQUIREMENT='/nonexistent/offline-must-ignore-this'):
+                setup.main(offline_args)
             self.assertEqual(run(check, capture_output=True).returncode, 0)
             self.assertEqual(setup.receipt(prefix)['status'], 'ready')
             self.assertEqual(setup.receipt(prefix)['spec'], spec)

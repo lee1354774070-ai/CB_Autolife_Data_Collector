@@ -60,7 +60,7 @@ python3 scripts/deploy_collector.py --shell
 | Manual storage selection | Type `local` for that home directory, an absolute robot path, or the number of a volume whose purpose you have confirmed. A writable mount is not automatically approved, even when it is the only candidate. `r` rescans; `shell` then `exit` lets you inspect and return here; `q` cancels. Factory configuration directories and their aliases cannot be selected. |
 | Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. Type the exact displayed token, e.g. `autolife-robot-367/367`. `edit` revises settings in the same session; Enter cancels without enrolling a key, installing packages or activating code. |
 | `Enter passphrase…` (missing or encrypted workstation key) | This is for the **local private key**, not the robot password. Follow workstation policy; new passphrases are entered twice. The wizard sends only the public half, avoids duplicates, then proves a fresh key-only login. No private key or robot password is uploaded/stored by the wizard. |
-| `download/stop` after a Conda clone cache miss | Type `download` to allow the robot to fetch missing original Conda packages once. Enter or `stop` stops deployment without enabling the release. A complete cache needs no answer. An explicitly offline site is never overridden. |
+| `Package access` in the final plan | `SITE`: confirming authorizes missing Conda/pip packages to be downloaded. Conda uses its cache first in the same attempt. `OFFLINE`: no downloads or online retry. No second cache-miss prompt. |
 | `VERIFIED` | Environment and synthetic LeRobot write/read checks passed. With `--shell` you are now on the robot in **this terminal**. Continue at [acceptance](#after-install); type `exit` to return to the workstation. |
 
 **Robot 367 example (local storage):** with login `ubuntu`, the preview should show `Data: /home/ubuntu/collector_data`, not `/home/ubuntu/autolife_config_v3`. On 367 the latter was shown as `/dev/nvme0n1p4`, `ext4`: writable does not mean it is for datasets. You need not create a `nas` directory. If an old wizard is still showing that plan, **press Enter to cancel**, then on the workstation run:
@@ -73,7 +73,7 @@ python3 scripts/deploy_collector.py --shell
 After final approval, missing directories are created under the verified writable parent **before** checking/installing the environment; existing files are left in place. A later installation failure can leave the approved empty directories for the next attempt; it does not activate an unverified release. Inspect disk use periodically, since local recordings may share space with the OS.
 
 <a id="clone-recovery"></a>
-**Recovery after a failed first install (including 367).** Run the two commands above from the same workstation terminal. For a failed legacy clone the wizard reuses the original name if only its receipt remains. If a partial directory is still there, it preserves it in place and shows a free name such as `collector_retry` in the plan. Use the interpreter shown in the final receipt. New installs record when Conda actually completed: a later pip failure can resume without recloning. A Python executable on its own is not proof. If the channel is unreachable, restore access or ask the administrator to supply the exact cached packages, then rerun. No second terminal and no manual deletion are required. This consent covers the Conda clone; subsequent pip installs still need their configured indexes or a site mirror.
+**Recovery after a failed first install (including 367).** Run the two commands above from the same workstation terminal. For a failed legacy clone the wizard reuses the original name if only its receipt remains. If a partial directory is still there, it preserves it in place and shows a free name such as `collector_retry` in the plan. Use the interpreter shown in the final receipt. New installs record when Conda actually completed: a later pip failure can resume without recloning. A Python executable on its own is not proof. If the channel is unreachable, restore access or ask the administrator to supply the exact cached packages, then rerun. No second terminal and no manual deletion are required. At an offline site, supply the matching Conda packages and Python wheels locally; an incomplete cache is reported once.
 
 **367 stopped at `collector_retry/bin/python -m pip check`.** After updating the workstation checkout, rerun the same wizard and enter the robot's current address. With the matching install receipt the preview shows `Environment: resume .../envs/collector_retry/bin/python`. It fixes the inherited TorchAudio build and Streamlit's PyArrow exclusion **inside that clone only**; do not run pip in `robot_env_v3`. A completed deployment ends with `VERIFIED`, not pip's `Successfully installed`. If the preview unexpectedly says `create` instead of `resume`, press Enter to cancel and inspect the receipt.
 
@@ -111,17 +111,25 @@ python3 scripts/deploy_collector.py --dry-run
 python3 scripts/deploy_collector.py --advanced --shell
 ```
 
-Use `--advanced` only for reviewed overrides (camera transport, model, ROS domain, environment name, backend, clone/helper and mount). `--identity` selects a different local private key. See the [complete option list](PARAMETER_REFERENCE.md). Native SSH, Git and package-manager diagnostics retain their own language.
+Use `--advanced` only for reviewed overrides (camera transport, model, ROS domain, environment name, backend, clone/helper and mount). `--identity` selects a different local private key. See the [complete option list](PARAMETER_REFERENCE.md). The wizard, installer and teleop report use English prompts.
 
 <a id="after-install"></a>
 ## 3. Verify the deployment, then the live robot
 
-The wizard validates code and environment **before activating the revision**. It does not start cameras or send commands. The optional live checks below are separate, on an idle robot, **not automatic**. With `--shell` continue in the same terminal; otherwise run the access-only command above with `--shell`. Start by confirming which host and revision the shell belongs to:
+The wizard validates code and environment **before activating the revision**. It does not start cameras or send commands. After activation it automatically observes the teleop topics for 5 seconds. The camera and recording checks below are separate and should be done on an idle robot. With `--shell` continue in the same terminal; otherwise run the access-only command above with `--shell`. Start by confirming which host and revision the shell belongs to:
 
 ```bash
 hostname
 git -C "$HOME/CB_Autolife_Data_Collector" rev-parse HEAD
 ```
+
+**Repeat just the teleop input check (workstation terminal; no reinstall):**
+
+```bash
+python3 scripts/deploy_collector.py --check-teleop --teleop-seconds 10
+```
+
+Enter the robot address and verify its ID. `state` covers the baseline arms and grippers; `targets` comes from the same status packet. Reported ranges exclude grippers because their action fields are measurements. `factory_buttons` is the factory input; `v4_buttons` is the optional unscoped V4 stream. `OBSERVED` means recent, repeated, parseable packets, not ownership or physical movement. Silence, malformed messages, single samples and stale streams are reported separately. `NOT VERIFIED` is not an installation failure. Repeat during normal operator use to compare target changes. No control messages, recording, or automatic switch to VR/DAgger.
 
 <a id="live-input"></a>
 

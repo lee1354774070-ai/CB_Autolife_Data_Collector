@@ -188,6 +188,8 @@ The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses i
 
 | Wizard option | Default or prompt | Meaning |
 |---|---|---|
+| `--check-teleop` | off | Standalone read-only input check; no installation, key enrollment, recording or motion. Does not require physical operation. |
+| `--teleop-seconds` | `5` | Observation window of 1–30 seconds after install/upgrade or with `--check-teleop`. SSH-only `connect` does not check ROS. |
 | `--mode` | detect | New robot: install. Existing checkout: choose `connect` (default; access only) or `upgrade` (clean fast-forward). |
 | `--host` | ask for address | Reachable IP/DNS, optionally `[user@]host[:port]`; bracket IPv6 when specifying a port. |
 | `--robot-id` | hostname suffix; ask if absent | Optional physical ID to cross-check against the target. |
@@ -206,7 +208,8 @@ The **robot-side environment installer** (`python3 scripts/setup_collector_env.p
 |---|---|---|
 | `--name` | `collector` | Conda environment name/location only; do not install into a vendor environment. |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` dependency and probe flavor, independent of the runtime JPEG and video settings. |
-| `--clone` | unset | Clone a compatible environment name or absolute prefix without changing it. Cache first; a confirmed cache miss offers `download` or `stop` in the same terminal. Enter stops. |
+| `--package-access` | ask | Direct environment installer: `site` permits downloads if Conda allows them; `offline` requires local packages only. The wizard supplies the confirmed policy. |
+| `--clone` | unset | Clone a compatible environment name or absolute prefix without changing it. One clone attempt uses the effective package access policy. |
 | `--conda` | autodetect | Absolute path to the Conda executable. |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | ROS setup sourced by the installer probe; does not switch the production launcher's supported ROS distribution. |
 | `--dry-run` | off | Print the plan, without creating or downloading. |

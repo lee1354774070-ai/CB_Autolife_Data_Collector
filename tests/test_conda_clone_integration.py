@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 import threading
@@ -19,7 +18,7 @@ from scripts import setup_collector_env as setup
 
 @unittest.skipUnless(os.environ.get('COLLECTOR_TEST_CONDA'), 'set COLLECTOR_TEST_CONDA to a local Conda executable')
 class RealCondaTests(unittest.TestCase):
-    def test_cold_cache_requires_consent_then_warm_cache_needs_no_request(self):
+    def test_site_clone_fetches_only_on_miss_and_offline_never_contacts_channel(self):
         conda = str(Path(os.environ['COLLECTOR_TEST_CONDA']).resolve(strict=True))
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root = Path(tmp)
@@ -69,31 +68,27 @@ class RealCondaTests(unittest.TestCase):
             (source/'vendor-sdk').write_text('untracked factory SDK')
             os.environ['CONDA_PKGS_DIRS'] = str(root/'clone-cache')
             n = len(gets)
-            def consent(prompt):
-                self.assertIn('download', prompt)
-                self.assertEqual(len(gets), n)  # The failed offline attempt did not hit the server.
-                return 'download'
             for name in ('cold', 'warm'):
                 prefix = root / name
                 cmd = setup.install_commands(conda, prefix, 'cpu', source)[0]
-                with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', side_effect=consent) as ask:
-                    setup.create_environment(cmd, prefix, source)
-                self.assertEqual(ask.call_count, int(name == 'cold'))
+                self.assertNotIn('--offline', cmd)
+                with patch('builtins.input', side_effect=AssertionError):
+                    setup.create_environment(cmd, prefix)
                 self.assertEqual((prefix/'vendor-sdk').read_text(), 'untracked factory SDK')
                 self.assertTrue((prefix/'conda-meta/history').is_file())
                 self.assertEqual(len(gets), n + 1)
+            self.assertEqual(list(root.glob('.collector-incomplete-*')), [])
             os.environ['CONDA_PKGS_DIRS'] = str(root/'second-cold-cache')
-            target = root/'interrupted'
-            cmd = setup.install_commands(conda, target, 'cpu', source)[0]
-            with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='stop'):
-                with self.assertRaisesRegex(RuntimeError, 'No clone download'):
-                    setup.create_environment(cmd, target, source)
+            target = root/'incomplete-offline'
+            cmd = setup.install_commands(conda, target, 'cpu', source, offline=True)[0]
+            with patch('builtins.input', side_effect=AssertionError), self.assertRaisesRegex(RuntimeError, 'no download attempted'):
+                setup.create_environment(cmd, target)
             self.assertEqual(len(gets), n + 1)
             self.assertFalse(target.exists())
             unavailable = True
-            with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='download'):
-                with self.assertRaisesRegex(RuntimeError, 'channel access'):
-                    setup.create_environment(cmd, target, source)
-            self.assertGreater(len(gets), n + 1)  # Real 404, not a successful clone or a skipped test.
+            cmd = setup.install_commands(conda, target, 'cpu', source)[0]
+            with self.assertRaises(subprocess.CalledProcessError):
+                setup.create_environment(cmd, target)
+            self.assertGreater(len(gets), n + 1)  # A genuine 404 is not a cache-miss notice.
             self.assertFalse(target.exists())
             self.assertEqual((source/'vendor-sdk').read_text(), 'untracked factory SDK')

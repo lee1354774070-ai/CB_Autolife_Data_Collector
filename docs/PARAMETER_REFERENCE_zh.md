@@ -188,6 +188,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 
 | 向导选项 | 默认或提示 | 功能 |
 |---|---|---|
+| `--check-teleop` | 关闭 | 已安装机器人单独只读检查遥操信号，不必真实操作，不安装、不登记密钥、不录制、不发送动作。 |
+| `--teleop-seconds` | `5` | 安装、升级后或单独自检的观察秒数，取 1–30；仅 SSH 的 `connect` 不检查 ROS。 |
 | `--mode` | 自动 | 新机选 `install`；发现现有安装询问 `connect`（默认，不动 Collector）或 `upgrade`（干净快进升级）。 |
 | `--host` | 询问地址 | 机器人的 IP/DNS，可合写 `[user@]host[:port]`，IPv6 指定端口须加方括号。 |
 | `--robot-id` | 从主机名后缀核对，缺失才问 | 可显式指定机身编号用来交叉核实。 |
@@ -206,7 +208,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 |---|---|---|
 | `--name` | `collector` | Conda 环境名，只选位置；不要向原厂环境安装。 |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` 选择依赖及验证后端，与运行时两个编解码开关独立。 |
-| `--clone` | 不设置 | 按名称或绝对路径克隆兼容环境，不修改源。先用缓存，确认缺包才在同一终端询问 `download` 或 `stop`；直接回车停止。 |
+| `--package-access` | 询问 | 单独安装环境时 `site` 表示站点允许才可下载；`offline` 只用本地包。电脑向导自动传已确认的策略。 |
+| `--clone` | 不设置 | 按名称或绝对路径克隆兼容环境，不修改源。按站点包策略只克隆一次。 |
 | `--conda` | 自动查找 | 指定 Conda 可执行文件绝对路径。 |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | 安装器检查所 source 的系统 ROS 脚本；不等于更改正式启动器支持的 ROS 版本。 |
 | `--dry-run` | 关 | 输出安装计划，不创建或下载。 |

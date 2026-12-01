@@ -32,7 +32,7 @@ def _factory_config(path):
 
 
 def _reject(path):
-    raise ValueError(f"原厂配置目录不能用于采集 / Factory configuration is not recording storage: {path}")
+    raise ValueError(f"Factory configuration is not recording storage: {path}")
 
 
 def guard_recording_paths(*paths, table=None):
@@ -48,14 +48,14 @@ def guard_recording_paths(*paths, table=None):
     try:
         table = mounts() if table is None else table
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise ValueError("无法核实挂载，不写入 / Cannot verify mounts; refusing to write.") from exc
+        raise ValueError("Cannot verify mounts; refusing to write.") from exc
     # FSROOT is the path *within* a filesystem. Device identity alone would
     # wrongly reject a valid data subtree beside a configuration bind mount.
     reserved = [(m["maj:min"], Path(m["fsroot"])) for m in table if _factory_config(m["target"])]
     for path in resolved:
         covering = [m for m in table if path.is_relative_to(m["target"])]
         if not covering:
-            raise ValueError(f"找不到所属挂载 / No covering mount for {path}")
+            raise ValueError(f"No covering mount for {path}")
         deepest = max(len(Path(m["target"]).parts) for m in covering)
         for m in covering:
             target = Path(m["target"])
