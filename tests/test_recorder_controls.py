@@ -61,7 +61,7 @@ namespace = {'emit_receipt': emit_receipt, 'time': time, 'Path': Path, 'os': os,
              'Any': Any, 'Empty': Empty, 'validate_dagger_features': validate_dagger_features,
              'shutil': shutil, 'StorageLimitError': StorageLimitError,
              'success_annotation': success_annotation,
-             'PIXEL_FORMAT_MJPEG': PIXEL_FORMAT_MJPEG, 'decode_camera_jpegs': decode_camera_jpegs,
+             'decode_camera_jpegs': decode_camera_jpegs,
              'accelerated_rgb_encoding': accelerated_rgb_encoding, 'stage_first_frames': stage_first_frames}
 exec(compile(ast.Module(body=methods, type_ignores=[]), str(SOURCE), 'exec'), namespace)
 

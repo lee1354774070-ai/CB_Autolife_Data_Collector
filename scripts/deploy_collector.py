@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 from contextlib import contextmanager
 from dataclasses import dataclass
 import ipaddress
@@ -23,6 +24,38 @@ WORKER = Path(__file__).with_name("_deploy_target.py")
 STORAGE_POLICY = ROOT / "recording_paths.py"
 ENV_STATE = WORKER.with_name("deploy_env_state.py")
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
+
+
+@dataclass
+class Progress:
+    operation: str = "COLLECTOR DEPLOYMENT"
+    step: str = "Workstation preflight"
+
+
+def banner(title, *details, error=False):
+    rule = "=" * 64
+    print(f"\n{rule}", title, *details, rule, sep="\n", file=sys.stderr if error else sys.stdout, flush=True)
+
+
+def failure_reason(raw, fallback):
+    """Use the tool's diagnostic, not SSH's disconnect chatter or a wrapper command."""
+    plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw.decode(errors="replace"))
+    wrapper = last = ""
+    for line in reversed(plain.splitlines()):
+        line = line.strip()
+        if not line or line.startswith("+ "):
+            continue
+        if line.startswith(("Shared connection to ", "Connection to ")) and line.endswith("closed."):
+            continue
+        detail = line.removeprefix("Deployment stopped: ").removeprefix("ERROR: ")
+        if detail.startswith("Command ") and (m := re.search(r"exit status (\d+)", detail)):
+            wrapper = f"A subprocess exited with status {m[1]}."
+            continue
+        if detail != line or re.search(r"Error:|Exception:|^fatal:|^ssh:|permission denied|no space left|"
+                                       r"has requirement|incompatible", line, re.I):
+            return detail[:600]
+        last = last or line
+    return (wrapper or last or fallback)[:600]
 
 
 def ask(label, default=None):
@@ -66,12 +99,32 @@ def number(value, low, high, name):
     return str(int(value))
 
 
-def checked(cmd, *, capture=False, **kwargs):
-    result = subprocess.run(cmd, stdout=subprocess.PIPE if capture else None, **kwargs)
-    if result.returncode:
-        # Do not print the entire SSH command (it contains the bootstrap program).
-        raise RuntimeError(f"{Path(str(cmd[0])).name} exited with {result.returncode}; see the message above.")
-    return result.stdout.decode().strip() if capture else None
+def checked(cmd, *, capture=False, stream_output=False, **kwargs):
+    if stream_output:
+        # Preserve live prompts (even without a newline) and stdin. Keep only a
+        # bounded tail for the failure summary, never a full installer transcript.
+        tail = b""
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs) as proc:
+            while block := proc.stdout.read1(8192):
+                print(decoder.decode(block), end="", flush=True)
+                tail = (tail + block)[-16384:]
+            print(decoder.decode(b"", final=True), end="", flush=True)
+            code = proc.wait()
+        output = None
+    else:
+        result = subprocess.run(cmd, stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE, **kwargs)
+        code, tail, output = result.returncode, result.stderr, result.stdout
+        if tail:
+            print(tail.decode(errors="replace"), end="", file=sys.stderr, flush=True)
+    if code:
+        # Do not dump the SSH command: it contains the entire bootstrap program.
+        tool = Path(str(cmd[0])).name
+        if tool == "ssh" and code == 255:
+            detail = failure_reason(tail, "")
+            raise RuntimeError(f"SSH exited with status 255; the remote result is unconfirmed. {detail}".rstrip())
+        raise RuntimeError(failure_reason(tail, f"{tool} exited with status {code} without a diagnostic."))
+    return output.decode().strip() if capture else None
 
 
 @dataclass
@@ -95,13 +148,20 @@ class Connection:
         print("Match the administrator's host fingerprint before typing yes. SSH prompts for the password here (not echoed).", flush=True)
         try:
             while True:
-                result = subprocess.run(self.base() + ["-S", str(self.socket), "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
-                                        "-o", "StrictHostKeyChecking=ask", "-fNT", self.host])
+                # A forked SSH master may retain stderr: use a file, not a pipe
+                # that waits for EOF. OpenSSH's fingerprint/password prompts use /dev/tty.
+                with tempfile.TemporaryFile() as log:
+                    result = subprocess.run(self.base() + ["-S", str(self.socket), "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
+                                            "-o", "StrictHostKeyChecking=ask", "-fNT", self.host], stderr=log)
+                    log.seek(0)
+                    diagnostic = log.read()
+                if diagnostic:
+                    print(diagnostic.decode(errors="replace"), end="", file=sys.stderr, flush=True)
                 if not result.returncode:
                     break
                 print("SSH did not connect; nothing deployed. Check the address, network and SSH message. Verify any changed host key.")
                 if choice("Retry SSH here?", ("retry", "quit"), "quit") == "quit":
-                    raise ValueError("Connection cancelled.")
+                    raise RuntimeError(failure_reason(diagnostic, f"OpenSSH could not connect to {self.host}:{self.port} (exit {result.returncode})."))
             yield self
         finally:
             if self.socket.exists():
@@ -127,8 +187,9 @@ class Connection:
         program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, STORAGE_POLICY.read_text(),
                               ENV_STATE.read_text(), WORKER.read_text(), phase, json.dumps(req)])
         interactive = phase == "apply"
+        live_output = phase in ("enroll", "apply", "stage", "unstage", "teleop")
         result = checked(self.session() + ["-tt" if interactive else "-T", self.host, program],
-                         capture=phase not in ("enroll", "apply", "stage", "unstage", "teleop"),
+                         capture=not live_output, stream_output=live_output,
                          stdin=None if interactive else (stream or subprocess.DEVNULL))
         if result is not None:
             return json.loads(result)
@@ -151,12 +212,14 @@ class Connection:
     def prove_key(self, expected_host, *, optional=False):
         # Do not add an unrestricted authorized_keys entry if the chosen key already
         # works via the site's existing certificate or externally managed key policy.
-        result = subprocess.run(self.key_login() + ["-T", self.host, "hostname"], stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL if optional else None, text=True)
+        result = subprocess.run(self.key_login() + ["-T", self.host, "hostname"], capture_output=True, text=True)
         if optional and result.returncode == 255:
             return False
-        if result.returncode or result.stdout.strip() != expected_host:
-            raise ValueError("Independent public-key login did not verify the expected robot hostname.")
+        if result.returncode:
+            raise ValueError("Independent public-key login failed: " + failure_reason(
+                (result.stderr or "").encode(), f"OpenSSH exited with status {result.returncode}."))
+        if result.stdout.strip() != expected_host:
+            raise ValueError(f"Independent public-key login returned a different hostname; expected {expected_host}.")
         return True
 
 
@@ -177,12 +240,15 @@ def public_key(path):
     return " ".join(parts[:2])
 
 
-def confirm_target(approved, rid):
-    token = f"{approved['host']}/{rid}"
-    if input(f"Type {token} to confirm (Enter = cancel): ").strip() == token:
-        return True
-    print("Cancelled; no key enrolled or release/environment changed.")
-    return False
+def confirm_target(conn, who, *, settings_editable=False):
+    address = f"[{conn.host}]" if ":" in conn.host else conn.host
+    print(f"Target robot: {who['host']} (ID {who['robot_id']}) at {conn.user}@{address}:{conn.port}", flush=True)
+    answer = choice("Is this the target robot?", ("yes", "edit", "exit"), "yes")
+    if answer == "edit":
+        return choice("Edit", ("target", "settings"), "target") if settings_editable else "target"
+    if answer == "exit":
+        print("Cancelled; no key enrolled or deployment applied.")
+    return answer
 
 
 def authorize_key(conn, req, approved):
@@ -432,11 +498,124 @@ def arguments(argv=None):
     return args
 
 
-def main(argv=None):
+def install_or_upgrade(conn, req, who, tmp, args, progress):
+    progress.step = "Inspect workstation revision and robot installation"
+    sha = req["sha"] = snapshot(ROOT)
+    while True:
+        found = conn.worker("inspect", req)
+        if not found.get("needs_conda"):
+            break
+        value = ask("Conda path, shell to inspect here, or q", "q")
+        if value == "q":
+            raise ValueError("Vendor Conda installation required.")
+        if value.startswith("/"):
+            req["conda"] = value
+        elif value == "shell":
+            conn.shell()
+            req["conda"] = None
+    old = found["code"]
+    if req["mode"] == "upgrade" and not old:
+        raise ValueError("No existing checkout; select install.")
+    if old and old["sha"] != sha:
+        if req["mode"] != "upgrade" or subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", old["sha"], sha]).returncode:
+            raise ValueError("Only clean fast-forward upgrades; inspect divergence or select upgrade.")
+    progress.step = "Prepare and verify the deployment plan"
+    advanced = args.advanced
+    while True:
+        settings(conn, req, found, advanced)
+        approved = conn.worker("plan", req)
+        m = approved["storage"]["mount"]
+        print(f"\nPlan: {req['mode']}  {who['host']}/{who['robot_id']}  {req['model']}  ROS_DOMAIN_ID={req['domain']}"
+              f"\nRelease: {old['sha'] if old else '(new)'} -> {sha}\nCheckout: {approved['dest']}"
+              f"\nData: {req['data']} ({m['target']} | {m['source']} | {m['fstype']}); create={req['create_data']}"
+              f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={req['backend']}"
+              f"\nClone: {req['clone'] or '-'}   Helper: {req['helper'] or '-'}"
+              f"\nCamera: {req['camera']}; SDK check={approved['sdk']}"
+              "\nNo services, controllers or recordings will be started.", flush=True)
+        if approved["package_access"]:
+            print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
+                  if approved["package_access"] == "offline" else
+                  "SITE: confirmation authorizes fetching missing Conda/pip packages from configured sources; existing packages are reused."))
+        print(f"After deployment: observe teleop inputs for {args.teleop_seconds or 5}s. No physical operation needed.")
+        answer = confirm_target(conn, who, settings_editable=True)
+        if answer == "yes":
+            break
+        if answer != "settings":
+            return answer
+        advanced = True
+    progress.step = "Package the confirmed Git revision"
+    bundle = Path(tmp)/"release.bundle"
+    checked(["git", "-C", ROOT, "bundle", "create", str(bundle), "HEAD"])
+    if checked(["git", "bundle", "list-heads", str(bundle), "HEAD"], capture=True).split()[0] != sha:
+        raise ValueError("Local revision changed; review a new plan.")
+    progress.step = "Verify independent SSH key access"
+    authorize_key(conn, req, approved)
+    progress.step = "Transfer, install and verify the release"
+    print("Transferring committed release and checking environment ...", flush=True)
+    with bundle.open("rb") as stream:
+        conn.worker("apply", dict(req, approved=approved), stream=stream)
+    # The activated release has already been verified. A passive check or
+    # optional shell failure must not turn that result into a deployment failure.
+    progress.operation, progress.step = "TELEOP CHECK", "Observe teleop inputs"
+    try:
+        probe_teleop(conn, req, args.teleop_seconds or 5)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"Teleop inputs: NOT VERIFIED ({exc}). Deployment remains verified; rerun --check-teleop separately.")
+    finally:
+        banner("COLLECTOR DEPLOYMENT SUCCESSFUL", f"Robot: {who['host']} (ID {who['robot_id']})",
+               f"Verified release: {sha}", f"Checkout: {approved['dest']}")
+    return "yes"
+
+
+def review_robot(conn, tmp, args, progress):
+    rid = number(args.robot_id, 1, 999999999, "robot ID") if args.robot_id else None
+    req = dict(user=conn.user, robot_id=rid, conda=args.conda, mode=args.mode)
+    progress.step = "Verify robot identity and select operation"
+    who = conn.worker("identity", req)
+    if args.check_teleop:
+        req["mode"] = "teleop"
+    elif not req["mode"]:
+        req["mode"] = (choice("Existing deployment: access only or upgrade?", ("connect", "upgrade"), "connect")
+                       if conn.worker("presence", req) else "install")
+    rid = who["robot_id"]
+    if not rid and req["mode"] != "connect":
+        rid = conn.worker("id_hint", req)
+    rid = number(rid or ask("Chassis ID"), 1, 999999999, "robot ID")
+    req["robot_id"] = who["robot_id"] = rid
+    print(f"Connected: {who['user']}@{who['host']}  Robot ID: {rid}")
+    if req["mode"] in ("install", "upgrade"):
+        answer = install_or_upgrade(conn, req, who, tmp, args, progress)
+    else:
+        teleop = args.check_teleop
+        progress.operation = "TELEOP CHECK" if teleop else "SSH ACCESS"
+        print("Observation only. No key enrollment, package changes, controllers or recordings." if teleop else
+              "SSH access only; Collector, environment and data are not inspected or changed.")
+        answer = confirm_target(conn, who)
+        if answer == "yes":
+            if teleop:
+                progress.step = "Observe teleop inputs"
+                probe_teleop(conn, req, args.teleop_seconds or 5)
+                return
+            progress.step = "Verify independent SSH key access"
+            authorize_key(conn, req, who)
+            print("SSH VERIFIED:", who["host"])
+    if answer != "yes":
+        return answer
+    progress.operation, progress.step = "SSH ACCESS", "Open the optional robot shell"
+    print_login(conn)
+    if args.shell:
+        conn.shell()
+
+
+def main(argv=None, *, progress=None):
+    progress = progress or Progress()
     os.environ.update(LC_ALL="C.UTF-8", LANGUAGE="en")
     args = arguments(argv)
     key = (args.identity or Path("~/.ssh/id_ed25519")).expanduser().absolute()
+    if args.check_teleop or args.mode == "connect":
+        progress.operation = "TELEOP CHECK" if args.check_teleop else "SSH ACCESS"
     if args.prepare_key:
+        progress.operation = "SSH KEY PREPARATION"
         if not shutil.which("ssh-keygen") or (not key.is_file() and not sys.stdin.isatty()):
             raise ValueError("Use an interactive terminal with ssh-keygen.")
         value = public_key(key)
@@ -457,109 +636,41 @@ def main(argv=None):
     for tool in ("ssh", "ssh-keygen", "git"):
         if not shutil.which(tool):
             raise ValueError(f"Install on workstation: {tool}")
+    address = args.host
+    operation = progress.operation
     while True:
+        progress.operation, progress.step = operation, "Connect to robot over SSH"
         try:
-            host, user, port = endpoint(args.host or ask("Robot address ([user@]host[:port])"), args.user, args.port)
-            break
+            host, user, port = endpoint(address or ask("Robot address ([user@]host[:port])"), args.user, args.port)
         except ValueError as exc:
-            if args.host:
+            if address:
                 raise
             print(exc)
-    rid = number(args.robot_id, 1, 999999999, "robot ID") if args.robot_id else None
-    req = dict(user=user, robot_id=rid, conda=args.conda, mode=args.mode)
-    print(f"Target: {user}@{host}:{port}   Workstation key: {key}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="cb-deploy-", dir="/tmp") as tmp:
-        conn = Connection(host, user, port, key, Path(tmp)/"ssh")
-        with conn.login():
-            who = conn.worker("identity", req)
-            if args.check_teleop:
-                req["mode"] = "teleop"
-            elif not req["mode"]:
-                req["mode"] = (choice("Existing deployment: access only or upgrade?",
-                                      ("connect", "upgrade"), "connect") if conn.worker("presence", req) else "install")
-            rid = who["robot_id"]
-            if not rid and req["mode"] != "connect":
-                rid = conn.worker("id_hint", req)
-            rid = number(rid or ask("Chassis ID"), 1, 999999999, "robot ID")
-            req["robot_id"] = who["robot_id"] = rid
-            print(f"Connected: {who['user']}@{who['host']}  Robot ID: {rid}")
-            if args.check_teleop:
-                print("Observation only. No key enrollment, package changes, controllers or recordings.")
-                if confirm_target(who, rid):
-                    probe_teleop(conn, req, args.teleop_seconds or 5)
-                return
-            if req["mode"] == "connect":
-                print("SSH access only; Collector, environment and data are not inspected or changed.")
-                if not confirm_target(who, rid):
+            continue
+        print(f"Target: {user}@{host}:{port}   Workstation key: {key}", flush=True)
+        with tempfile.TemporaryDirectory(prefix="cb-deploy-", dir="/tmp") as tmp:
+            conn = Connection(host, user, port, key, Path(tmp)/"ssh")
+            with conn.login():
+                if review_robot(conn, tmp, args, progress) != "target":
                     return
-                authorize_key(conn, req, who)
-                print("SSH VERIFIED:", who["host"])
-            else:
-                sha = req["sha"] = snapshot(ROOT)
-                while True:
-                    found = conn.worker("inspect", req)
-                    if not found.get("needs_conda"):
-                        break
-                    value = ask("Conda path, shell to inspect here, or q", "q")
-                    if value == "q":
-                        raise ValueError("Vendor Conda installation required.")
-                    if value.startswith("/"):
-                        req["conda"] = value
-                    elif value == "shell":
-                        conn.shell()
-                        req["conda"] = None
-                old = found["code"]
-                if req["mode"] == "upgrade" and not old:
-                    raise ValueError("No existing checkout; select install.")
-                if old and old["sha"] != sha:
-                    if req["mode"] != "upgrade" or subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", old["sha"], sha]).returncode:
-                        raise ValueError("Only clean fast-forward upgrades; inspect divergence or select upgrade.")
-                advanced = args.advanced
-                while True:
-                    settings(conn, req, found, advanced)
-                    approved = conn.worker("plan", req)
-                    m = approved["storage"]["mount"]
-                    print(f"\nPlan: {req['mode']}  {who['host']}/{rid}  {req['model']}  ROS_DOMAIN_ID={req['domain']}"
-                          f"\nRelease: {old['sha'] if old else '(new)'} -> {sha}\nCheckout: {approved['dest']}"
-                          f"\nData: {req['data']} ({m['target']} | {m['source']} | {m['fstype']}); create={req['create_data']}"
-                          f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={req['backend']}"
-                          f"\nClone: {req['clone'] or '-'}   Helper: {req['helper'] or '-'}"
-                          f"\nCamera: {req['camera']}; SDK check={approved['sdk']}"
-                          "\nNo services, controllers or recordings will be started.", flush=True)
-                    if approved["package_access"]:
-                        print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
-                              if approved["package_access"] == "offline" else
-                              "SITE: confirmation authorizes fetching missing Conda/pip packages from configured sources; existing packages are reused."))
-                    print(f"After deployment: observe teleop inputs for {args.teleop_seconds or 5}s. No physical operation needed.")
-                    answer = input(f"Type {who['host']}/{rid} to confirm, edit to revise, Enter to cancel: ").strip()
-                    if answer == "edit":
-                        advanced = True
-                        continue
-                    if answer != f"{who['host']}/{rid}":
-                        print("Cancelled; nothing deployed.")
-                        return
-                    break
-                bundle = Path(tmp)/"release.bundle"
-                checked(["git", "-C", ROOT, "bundle", "create", str(bundle), "HEAD"])
-                if checked(["git", "bundle", "list-heads", str(bundle), "HEAD"], capture=True).split()[0] != sha:
-                    raise ValueError("Local revision changed; review a new plan.")
-                authorize_key(conn, req, approved)
-                print("Transferring committed release and checking environment ...", flush=True)
-                with bundle.open("rb") as stream:
-                    conn.worker("apply", dict(req, approved=approved), stream=stream)
-                try:
-                    probe_teleop(conn, req, args.teleop_seconds or 5)
-                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                    print(f"Teleop inputs: NOT VERIFIED ({exc}). Deployment remains verified; rerun --check-teleop separately.")
-            print_login(conn)
-            if args.shell:
-                conn.shell()
+        # Editing the target starts a fresh identity check and plan on a new
+        # connection. Explicit --robot-id, --user and --port remain constraints.
+        address = None
+
+
+def cli(argv=None):
+    progress = Progress()
+    try:
+        main(argv, progress=progress)
+    except KeyboardInterrupt:
+        print("\nInterrupted. Inspect the robot before retrying if installation had begun.", file=sys.stderr)
+        return 130
+    except (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError) as exc:
+        reason = "Terminal input closed; no further step was approved." if isinstance(exc, EOFError) else str(exc)
+        banner(f"{progress.operation} FAILED", f"Step: {progress.step}", f"Reason: {reason}", error=True)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError) as exc:
-        sys.exit(f"Operation stopped: {exc}")
-    except KeyboardInterrupt:
-        sys.exit("Interrupted; inspect before retrying. No automatic rollback of keys or data.")
+    sys.exit(cli())

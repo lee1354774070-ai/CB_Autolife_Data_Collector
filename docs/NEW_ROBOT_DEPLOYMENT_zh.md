@@ -56,14 +56,15 @@ python3 scripts/deploy_collector.py --shell
 | 机身编号 / 型号（通常不问） | `autolife-robot-367` 的后缀能确认编号是 `367`，**不能据此断定是 S3**。识别不出来时按机身标签分别填数字或 `s2`/`s3`。优先使用已有站点配置或原厂服务提供的设置。 |
 | 相机接口、ROS 域、采集环境 | 正常情况下**无需输入**。新机相机默认 `auto`，检查 ALSHM/旧 SHM 标记；有标记不等于正在出有效帧。ROS 域取站点/原厂值，都没有则明确显示**默认 0**。新采集环境默认叫 `collector`；编解码后端独立为 `auto`。现有合格环境只校验，不覆盖。 |
 | Conda、克隆源、原厂辅助 Python（探测失败才问） | 向导会查找常用 Conda 安装并在候选解释器（含 `robot_env_v3`）里试导入。新环境需要 ALSHM 时，克隆源须为含真实相机 SDK 的 Python 3.12 Conda 环境名或绝对前缀；不知道就选 `q`，别猜。辅助 Python 填**可执行文件**，仅键盘直读相机可填 `-`。找不到 Conda 时可填机器人端 **conda 程序**绝对路径、输入 `shell` 当场检查，或 `q` 停止。不修改原厂环境。 |
-| 新机的数据保存目录 | 正常无需填写。先检查机器人本地的 `$HOME/collector_data`，预览显示实际文件系统、可用 GiB，以及「复用」还是「确认后新建」。默认目录必须位于经核验的本地主目录分区，不能是另一个挂载或网络盘。想改位置，在最终确认处输入 `edit`。 |
+| 新机的数据保存目录 | 正常无需填写。先检查机器人本地的 `$HOME/collector_data`，预览显示实际文件系统、可用 GiB，以及「复用」还是「确认后新建」。默认目录必须位于经核验的本地主目录分区，不能是另一个挂载或网络盘。想改位置，在最终确认处输入 `edit`，再选 `settings`。 |
 | 手动选目录 | 输入 `local` 表示本地主目录下的 `collector_data`，也可填机器人上的绝对路径。只有已确认用途的盘才选编号。即使只有一个可写挂载，也不会自动选作数据盘。`r` 重扫，`shell` 可当场查看、输入 `exit` 返回，`q` 取消。原厂配置目录及其挂载别名不可选。 |
-| 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。按屏幕原样输入确认串，例如 `autolife-robot-367/367`。输入 `edit` 在本终端修改参数；直接回车取消，不登记密钥、不安装包、不启用代码。 |
+| 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新输入地址并核验新目标；`edit` → `settings` 修改当前机器的设置并重新预览。`exit` 在登记密钥和安装前取消。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
 | 预览中的 `Package access` | `SITE`：确认后允许获取缺少的 Conda/pip 包，Conda 会在同一次克隆中复用缓存。`OFFLINE`：只用本地包，不会联网重试。没有第二次补包提问。 |
-| `VERIFIED` | 表示环境与 LeRobot **合成数据**读写通过。带 `--shell` 时当前终端已经进入机器人，直接接着做[部署后验收](#after-install)；输入 `exit` 回到电脑。 |
+| `COLLECTOR DEPLOYMENT SUCCESSFUL` | 环境和 LeRobot 合成数据读写通过，并已确认机器人启用的提交。只读遥操检查单独报告；带 `--shell` 时随后进入机器人终端，接着做[部署后验收](#after-install)。 |
+| `COLLECTOR DEPLOYMENT FAILED` | 先看失败步骤 `Step:` 和原因 `Reason:`，再决定是否重试。若安装中途断连，远端结果尚未确认，先核实。主动在确认处选 `exit` 只显示 `Cancelled`。 |
 
-**以 367 为例（不用 NAS）：** 帐号 `ubuntu` 的预览应为 `Data: /home/ubuntu/collector_data`。`/home/ubuntu/autolife_config_v3` 在截图中对应 `/dev/nvme0n1p4`，格式 `ext4`；“可写”只代表有写权限，不代表可以拿来存数据。不用手动建 `nas`。如果仍在旧向导的错误预览处，**直接回车取消**，在电脑的仓库内运行：
+**以 367 为例（不用 NAS）：** 帐号 `ubuntu` 的预览应为 `Data: /home/ubuntu/collector_data`。`/home/ubuntu/autolife_config_v3` 在截图中对应 `/dev/nvme0n1p4`，格式 `ext4`；“可写”只代表有写权限，不代表可以拿来存数据。不用手动建 `nas`。若最终预览选的是原厂配置目录，**输入 `exit` 取消**，再在电脑仓库内运行：
 
 ```bash
 git pull --ff-only
@@ -75,7 +76,7 @@ python3 scripts/deploy_collector.py --shell
 <a id="clone-recovery"></a>
 **首次部署克隆失败后怎么恢复（包括 367）：** 在电脑的同一终端执行上面的两条命令。若旧版只留下失败记录、没有环境目录，向导会沿用原名；若已有无法证明完整的旧目录，向导会原地保留它，预览可能显示 `collector_retry` 等空闲名称。使用最终回执中的解释器即可。新版会记录 Conda 是否完整创建了环境：之后若只是 pip 安装失败，重试不必重新克隆。不能只凭已有 `bin/python` 判定成功。若补包时包源不可达，先恢复网络，或请管理员备齐相同版本的缓存包，再重跑；不用再开终端或手动删环境。离线站点请在本地准备匹配的 Conda 包和 Python wheel；缓存不全只提示一次。
 
-**367 停在了 `collector_retry/bin/python -m pip check`：** 更新电脑端仓库后重跑原向导，填机器人当前地址。安装记录匹配时，预览会显示 `Environment: resume .../envs/collector_retry/bin/python`。只在这个副本中更换不匹配的 TorchAudio，以及 Streamlit 不接受的 PyArrow；**不要在 `robot_env_v3` 里执行 pip**。以最终出现的 `VERIFIED` 为准，不是看到 pip 的 `Successfully installed` 就结束。如果预期续装但显示 `create`，先按回车取消，核对安装记录。
+**367 停在了 `collector_retry/bin/python -m pip check`：** 更新电脑端仓库后重跑原向导，填机器人当前地址。安装记录匹配时，预览会显示 `Environment: resume .../envs/collector_retry/bin/python`。只在这个副本中更换不匹配的 TorchAudio，以及 Streamlit 不接受的 PyArrow；**不要在 `robot_env_v3` 里执行 pip**。如果预期续装但显示 `create`，先输入 `exit` 取消，核对安装记录。
 
 <a id="existing-robot"></a>
 ## 2B. 老机器人：保留数据升级
@@ -97,7 +98,7 @@ python3 scripts/deploy_collector.py --mode upgrade --shell
 python3 scripts/deploy_collector.py --mode connect --shell
 ```
 
-输入机器人**当前**的 IP，核实指纹与主机，输入显示的确认串。这条路径只处理 SSH 身份与密钥，不检查或更新 Collector、ROS、环境或数据，机器人正在录制时也可用。进入 Shell 后勿额外启动任务。不必事先知道自己的公钥。如果站点只允许预登记公钥、禁用密码登录，在电脑执行下面的离线命令，仅把输出的公钥和指纹交给管理员，不发私钥：
+输入机器人**当前**的 IP，核实指纹与主机，再在目标确认处按回车或输入 `yes`；`edit` 重新输入地址，`exit` 取消。这条路径只处理 SSH 身份与密钥，不检查或更新 Collector、ROS、环境或数据，机器人正在录制时也可用。进入 Shell 后勿额外启动任务。不必事先知道自己的公钥。如果站点只允许预登记公钥、禁用密码登录，在电脑执行下面的离线命令，仅把输出的公钥和指纹交给管理员，不发私钥：
 
 ```bash
 python3 scripts/deploy_collector.py --prepare-key

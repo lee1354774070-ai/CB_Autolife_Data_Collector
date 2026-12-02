@@ -6,7 +6,6 @@ Only manages groot-n1.7:8777; never publishes robot actions.
 """
 import fcntl
 import json
-import os
 from pathlib import Path
 import re
 import struct

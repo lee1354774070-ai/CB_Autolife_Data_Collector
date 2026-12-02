@@ -1,5 +1,5 @@
 """Exercise the installer/upgrade contract with disposable homes and real Git. No robot/network."""
-from contextlib import contextmanager, nullcontext, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 import fcntl
 import hashlib
 import io
@@ -250,7 +250,7 @@ class ReleaseTests(unittest.TestCase):
             if 'Existing deployment' in prompt: return 'upgrade'
             if 'Data parent' in prompt: return str(self.data)
             if 'Accept local storage' in prompt: return 'local'
-            if 'to confirm' in prompt: return 'autolife-robot-999/999'
+            if 'Is this the target robot?' in prompt: return '' if len(sessions) == 1 else 'YES'
             return ''
         @contextmanager
         def login(conn):
@@ -259,17 +259,56 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(wizard,'ROOT',self.src), patch.object(wizard.Connection,'login',login), \
              patch.object(wizard.Connection,'worker',transport), patch.object(wizard.Connection,'prove_key',side_effect=[False,True,True]) as proof, \
              patch('builtins.input',side_effect=answers), patch.object(sys.stdin,'isatty',return_value=True), \
-             redirect_stdout(io.StringIO()):
+             redirect_stdout(io.StringIO()) as log:
             for _ in range(2):
                 wizard.main(['--identity',str(key),'--conda',str(self.conda)])
             self.assertEqual(proof.call_count,3)  # Fresh verification after enrollment; no re-enrollment on upgrade.
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
         self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
+        self.assertEqual(log.getvalue().count('COLLECTOR DEPLOYMENT SUCCESSFUL'), 2)
+        self.assertEqual(log.getvalue().count(f'Verified release: {self.sha}'), 2)
+        self.assertIn('Target robot: autolife-robot-999 (ID 999) at demo@example.invalid:2222', log.getvalue())
+        self.assertNotRegex(log.getvalue() + '\n'.join(prompts), r'[\u3400-\u9fff]')
         self.assertFalse(any('Chassis model' in p or 'ROS domain' in p or 'Recorder environment name' in p for p in prompts))
         self.assertEqual(target.site(self.config)[0]['ROS_DOMAIN_ID'], '13')
         self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(self.home/'collector_data'))
         self.assertFalse(any('Data parent' in p for p in prompts))
+
+    def test_edit_settings_eof_and_exit_do_not_apply_and_failure_names_step_and_reason(self):
+        who = dict(host='autolife-robot-367', user='ubuntu', robot_id='367')
+        plan = dict(storage=dict(mount=dict(target='/', source='fixture', fstype='ext4')), dest='/checkout',
+                    environment='create', settings={'LEROBOT_PY':'/collector/python'}, sdk=True, package_access=None)
+        def settings(conn, req, host, advanced):
+            req.update(model='s3', domain='0', data='/data', create_data=False, backend='auto', clone='', helper='', camera='auto')
+        for answers, failure, status in ((['edit','settings','exit'], None, 0), ([EOFError()], None, 1),
+                                         (['yes'], 'No space left on device', 1), ([''], None, 0)):
+            with self.subTest(answers=answers):
+                phases = []
+                def worker(conn, phase, req, **kwargs):
+                    phases.append(phase)
+                    if phase == 'apply' and failure: raise RuntimeError(failure)
+                    if phase == 'teleop': raise RuntimeError('ROS probe timed out')
+                    return {'identity':who, 'inspect':{'code':None}, 'plan':plan, 'apply':None}[phase]
+                with patch.object(wizard,'ROOT',self.src), patch.object(wizard.Connection,'login',return_value=nullcontext()), \
+                     patch.object(wizard.Connection,'worker',worker), patch.object(wizard,'settings',side_effect=settings) as configure, \
+                     patch.object(wizard,'authorize_key') as enroll, patch.object(sys.stdin,'isatty',return_value=True), \
+                     patch('builtins.input',side_effect=answers), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(wizard.cli(['--mode','install','--host','test.invalid']), status)
+                if answers[0] == 'edit':
+                    self.assertEqual([c.args[-1] for c in configure.call_args_list], [False, True])
+                if 'apply' not in phases:
+                    enroll.assert_not_called()
+                ok = 'apply' in phases and not failure
+                self.assertEqual(out.getvalue().count('COLLECTOR DEPLOYMENT SUCCESSFUL'), int(ok))
+                self.assertEqual(err.getvalue().count('COLLECTOR DEPLOYMENT FAILED'), int(bool(status)))
+                if ok:
+                    self.assertIn('Teleop inputs: NOT VERIFIED', out.getvalue())
+                elif failure:
+                    self.assertIn('Step: Transfer, install and verify the release', err.getvalue())
+                    self.assertIn('Reason: ' + failure, err.getvalue())
+                elif status:
+                    self.assertIn('Reason: Terminal input closed', err.getvalue())
 
     def test_standalone_teleop_streams_only_probe_even_on_an_older_release(self):
         self.apply()
@@ -296,9 +335,10 @@ class ReleaseTests(unittest.TestCase):
             target.check_teleop(req, check)
         with patch.object(wizard.Connection, 'login', return_value=nullcontext()), \
              patch.object(wizard.Connection, 'worker', transport), patch.object(sys.stdin, 'isatty', return_value=True), \
-             patch('builtins.input', return_value='autolife-robot-999/999'), redirect_stdout(io.StringIO()):
+             patch('builtins.input', return_value='yes'), redirect_stdout(io.StringIO()) as log:
             wizard.main(['--host','demo@example.invalid','--check-teleop','--teleop-seconds','1'])
         self.assertEqual(phases, ['identity','teleop'])
+        self.assertNotIn('DEPLOYMENT SUCCESSFUL', log.getvalue())
         self.assertFalse((self.home/'.ssh/authorized_keys').exists())
         self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
 
@@ -510,11 +550,12 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(wizard.Connection,'login',login), patch.object(wizard.Connection,'worker',transport), \
              patch.object(wizard.Connection,'prove_key',side_effect=[False,True,True]), patch.object(target,'idle',side_effect=AssertionError), \
              patch.object(wizard,'snapshot',side_effect=AssertionError), patch.object(target,'plan',side_effect=AssertionError), \
-             patch('builtins.input',return_value='autolife-robot-999/999'), patch.object(sys.stdin,'isatty',return_value=True), \
-             redirect_stdout(io.StringIO()):
+             patch('builtins.input',return_value='yes'), patch.object(sys.stdin,'isatty',return_value=True), \
+             redirect_stdout(io.StringIO()) as log:
             for host in ('new-lan.example.invalid','second-lan.example.invalid'):
                 wizard.main(['--mode','connect','--host',host,'--user','demo','--robot-id','999','--port','22','--identity',str(key)])
         self.assertEqual(stages,['identity','enroll','identity'])
+        self.assertNotIn('DEPLOYMENT SUCCESSFUL', log.getvalue())
         self.assertEqual(self.config.read_bytes(),site)
         self.assertEqual(command('git','-C',self.dest,'rev-parse','HEAD'),self.sha)
         self.assertTrue((self.dest/'operator-change').exists())
@@ -522,6 +563,52 @@ class ReleaseTests(unittest.TestCase):
 
 
 class AuthenticationTests(unittest.TestCase):
+    def test_review_rejects_typos_and_old_token_before_explicit_exit(self):
+        conn = wizard.Connection('fd00::1', 'ubuntu', '22', Path('key'), Path('socket'))
+        who = dict(host='autolife-robot-367', robot_id='367')
+        with patch('builtins.input', side_effect=['y', 'autolife-robot-367/367', ' exit ']) as read, redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(wizard.confirm_target(conn, who), 'exit')
+        self.assertEqual(read.call_count, 3)
+        self.assertIn('ubuntu@[fd00::1]:22', log.getvalue())
+        self.assertIn('Cancelled;', log.getvalue())
+        self.assertIn('(yes/edit/exit) [yes]', read.call_args.args[0])
+
+    def test_edit_address_closes_previous_connection_and_rechecks_pinned_identity(self):
+        opened, verified = [], []
+        @contextmanager
+        def login(conn):
+            opened.append(('open', conn.host))
+            try: yield
+            finally: opened.append(('close', conn.host))
+        def identity(conn, phase, req):
+            self.assertEqual((phase, req['robot_id']), ('identity', '367'))
+            verified.append(conn.host)
+            return dict(host='autolife-robot-367', user=conn.user, robot_id='367')
+        with patch.object(wizard.Connection, 'login', login), patch.object(wizard.Connection, 'worker', identity), \
+             patch.object(wizard, 'authorize_key') as enroll, patch.object(sys.stdin, 'isatty', return_value=True), \
+             patch('builtins.input', side_effect=['edit', 'new.invalid', 'exit']), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(wizard.cli(['--mode','connect','--host','old.invalid','--robot-id','367']), 0)
+        self.assertEqual(verified, ['old.invalid', 'new.invalid'])
+        self.assertEqual(opened, [(event, h) for h in verified for event in ('open', 'close')])
+        enroll.assert_not_called()
+        self.assertNotIn('SUCCESSFUL', log.getvalue())
+
+    def test_real_child_diagnostic_survives_ssh_and_nested_installer_exit(self):
+        for stream in (True, False):
+            with self.subTest(stream=stream), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                msg = ('ERROR: Offline cache incomplete. Supply the missing packages locally.\n'
+                       "Deployment stopped: Command ['installer'] returned non-zero exit status 1.\n"
+                       'Shared connection to test.invalid closed.')
+                with self.assertRaisesRegex(RuntimeError, '^Offline cache incomplete'):
+                    wizard.checked([sys.executable,'-c','import sys; print(sys.argv[1], file=sys.stderr); sys.exit(1)',msg],
+                                   capture=not stream, stream_output=stream)
+
+    def test_lost_ssh_receipt_cannot_be_reported_as_success(self):
+        result = subprocess.CompletedProcess([], 255, b'', b'Connection reset by peer\n')
+        with patch.object(subprocess, 'run', return_value=result), redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, '255; the remote result is unconfirmed.*Connection reset'):
+                wizard.checked(['ssh', 'unused'], capture=True)
+
     def test_new_workstation_creates_keypair_without_reprompting_to_derive_its_public_half(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = Path(tmp)/'workstation'/ 'id_ed25519'
@@ -551,6 +638,9 @@ class AuthenticationTests(unittest.TestCase):
             root = wizard.ROOT
             guide = (root/'docs'/f'NEW_ROBOT_DEPLOYMENT{suffix}.md').read_text()
             ref = (root/'docs'/f'PARAMETER_REFERENCE{suffix}.md').read_text()
+            for text in ('(yes/edit/exit) [yes]', 'COLLECTOR DEPLOYMENT SUCCESSFUL', 'COLLECTOR DEPLOYMENT FAILED'):
+                self.assertIn(text, guide)
+                self.assertIn(text, (root/f'README{suffix}.md').read_text())
             for anchor in ('wizard','new-robot','existing-robot','existing-access','after-install','live-input','stationary'):
                 self.assertIn(f'id="{anchor}"', guide)
             for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--advanced','--identity',

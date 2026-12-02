@@ -83,10 +83,11 @@ from eef_schema import (
 from subtask_annotations import (
     SUBTASK_FEATURE, SubtaskAnnotations, check_pending_annotations, prepare_annotation,
 )
-from shm_camera import PIXEL_FORMAT_MJPEG, ShmCameraReader, frame_to_hwc, read_shm_frame, read_shm_metadata, shm_timestamp_sec
+from shm_camera import (
+    EPOCH_NS_MAX, EPOCH_NS_MIN, ShmCameraReader, frame_to_hwc, read_shm_frame, read_shm_metadata, shm_timestamp_sec,
+)
 from jpeg_decoding import JpegFailureDiagnostics, decode_camera_jpegs, is_bad_jpeg_error, isolate_bad_jpeg, select_jpeg_decoder
 from jpeg_frame_fill import JpegFrameFill, write_fill_manifest
-from shm_camera import EPOCH_NS_MAX, EPOCH_NS_MIN
 from time_sync import (
     camera_sample_for_adjacent_frames,
     frame_interval_error_ratio,

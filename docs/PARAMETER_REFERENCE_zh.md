@@ -196,7 +196,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `--user`、`--port` | `ubuntu`、`22` | 可选非 root 帐号和 SSH 端口；密码仅由 OpenSSH 提示。 |
 | `--identity` | `~/.ssh/id_ed25519` | 本地私钥路径；确认后缺失则生成，只上传公钥。 |
 | `--conda` | 探测 | 非标准安装时填机器人上 Conda **可执行文件**路径。 |
-| `--advanced` | 关 | 逐项复核技术参数/存储；最终确认处也可输入 `edit`。 |
+| `--advanced` | 关 | 逐项复核技术参数/存储；最终确认时也可输入 `edit`，再选 `settings`。 |
 | `--shell` | 关 | 验证后在同一终端进入机器人；`exit` 返回。 |
 | `--dry-run` | 关 | 离线预览流程，不连接、不写文件，不代表真机验证。 |
 | `--prepare-key` | 关 | 只在电脑生成（如缺失）并显示 SSH 公钥、指纹，不连接机器人。可搭配 `--identity`，不与 `--dry-run` 同用。 |

@@ -22,7 +22,11 @@ python3 scripts/deploy_collector.py --shell
 
 **首次部署中断了？** 在电脑端执行 `git pull --ff-only`，再运行原命令 `python3 scripts/deploy_collector.py --shell`。若 Conda 已完成克隆，向导会接着修复采集副本，包括 367 遇到的 TorchAudio 和 Streamlit/PyArrow 冲突，不用删除环境或数据。`Package access: SITE` 表示确认后复用缓存、缺包才下载；`OFFLINE` 表示绝不联网补包，不会先故意做一次失败的离线克隆。见[部署失败怎么恢复](docs/NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)。
 
-**新机默认存在机器人本机，不需要 NAS。** 向导先检查 `$HOME/collector_data`（`ubuntu` 帐号为 `/home/ubuntu/collector_data`），显示实际分区和可用空间。核对后输入 `主机名/编号`：已有目录复用，没有则先建目录，再安装环境。原厂配置目录（如 `autolife_config_v3`）不能保存采集数据。即使只发现一块其他可写分区也不会自动选它。老机升级沿用原站点数据路径，不迁移数据。
+看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，核对上面显示的主机名、机身编号和 SSH 地址。**回车或 `yes` 表示确认**；`edit` 可更换目标或修改部署设置；`exit` 取消。这与首次 SSH 连接时核对指纹是两个不同的步骤。
+
+**新机不需要 NAS。** 默认复用机器人上的 `$HOME/collector_data`，不存在则在确认后创建；预览中可查看实际分区和可用空间。不会自动选用原厂配置目录或用途不明的挂载。老机升级保留原数据位置。
+
+**部署结果：** `COLLECTOR DEPLOYMENT SUCCESSFUL` 表示指定提交已启用，LeRobot 合成数据读写已通过；失败时显示 `COLLECTOR DEPLOYMENT FAILED`、失败步骤 `Step:` 和原因 `Reason:`。仅 SSH 连通或 pip 安装成功都不等于部署成功。
 
 [每一步怎么填](docs/NEW_ROBOT_DEPLOYMENT_zh.md#wizard) · [新机器人](docs/NEW_ROBOT_DEPLOYMENT_zh.md#new-robot) · [老机升级](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot) · [换电脑或网络，仅恢复 SSH](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-access) · [部署后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md#after-install)。
 

@@ -196,7 +196,7 @@ The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses i
 | `--user`, `--port` | `ubuntu`, `22` | Optional non-root login and SSH port. Only OpenSSH prompts for the login password. |
 | `--identity` | `~/.ssh/id_ed25519` | Local private key path; create if missing after approval; only the public half is enrolled. |
 | `--conda` | detect | Override the robot's Conda **executable** path. |
-| `--advanced` | off | Review or override technical settings and storage; also available via `edit` at final confirmation. |
+| `--advanced` | off | Review or override technical settings and storage; also available via `edit` then `settings` at final confirmation. |
 | `--shell` | off | After verification, enter the robot shell in the same terminal; `exit` returns. |
 | `--dry-run` | off | Show offline workflow; no SSH, writes or remote validation. |
 | `--prepare-key` | off | Create a missing workstation key or display the existing public half and fingerprint, entirely offline. May use `--identity`, not `--dry-run`. |

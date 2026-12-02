@@ -24,9 +24,11 @@ Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's
 | [New workstation or IP; do not change the collector](docs/NEW_ROBOT_DEPLOYMENT.md#existing-access) | `python3 scripts/deploy_collector.py --mode connect --shell` |
 | Preview without connecting or writing anything | `python3 scripts/deploy_collector.py --dry-run` |
 
-**New robots record locally; no NAS is required.** The wizard checks `$HOME/collector_data` on the robot (`/home/ubuntu/collector_data` for `ubuntu`), shows the backing filesystem and free space, and asks for `hostname/ID` to approve. An existing directory is reused; a missing one is created after approval, before environment setup. No unrelated mount is ever chosen automatically. Factory configuration such as `autolife_config_v3` is not a recording destination. On upgrade, keep your original site data path; nothing is migrated.
+At `Is this the target robot? (yes/edit/exit) [yes]:` check the displayed hostname, robot ID and SSH address. **Enter or `yes` approves**, `edit` changes the target or settings, and `exit` cancels. This is separate from OpenSSH’s first-contact fingerprint check.
 
-Install/upgrade sends only the displayed commit and runs a synthetic LeRobot write/read check. It does not prove live cameras, valid episodes, VR or motion. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) in the same terminal.
+**No NAS is required.** A new robot reuses `$HOME/collector_data` or creates it after confirmation. Review the filesystem and free space in the plan. Factory configuration and unrelated mounts are never selected automatically. Upgrades preserve the original data location.
+
+**Deployment result:** `COLLECTOR DEPLOYMENT SUCCESSFUL` means the displayed commit was activated and the synthetic LeRobot write/read check passed. On failure, `COLLECTOR DEPLOYMENT FAILED` gives the `Step:` and `Reason:`. Neither SSH access nor a package installer’s success message proves deployment. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) separately.
 
 After installation or upgrade, a read-only teleop input check runs automatically. No headset or movement is required. To repeat it from the workstation, run `python3 scripts/deploy_collector.py --check-teleop`. `NOT VERIFIED` does not undo deployment, start recording or change the default keyboard controls.
 
