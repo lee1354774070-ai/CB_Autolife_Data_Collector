@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from scripts import _deploy_target as target
 from scripts import deploy_collector as wizard
+from scripts import deploy_site
 from scripts.deploy_env_state import install_target, marker_for, prefix_id
 
 
@@ -70,6 +71,8 @@ class ReleaseTests(unittest.TestCase):
         self.mock[3].return_value.pw_name = 'demo'
         proc = patch.object(target,'PROC',self.root/'proc')
         proc.start(); self.addCleanup(proc.stop)
+        hardware = patch.object(target.gpu, 'device', return_value=None)
+        self.hardware = hardware.start(); self.addCleanup(hardware.stop)
         command('git', 'init', '-q', '-b', 'main', self.src)
         self.sha = self.commit('first')
         self.req = dict(mode='install', robot_id='999', user='demo', conda=str(self.conda), sha=self.sha,
@@ -269,6 +272,135 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
         self.assertEqual(self.config.read_bytes(), old)
 
+    def gpu_upgrade(self):
+        """Real disposable Git checkouts/site files; stand-ins only for hardware and package installs."""
+        self.apply()
+        active = self.home/'conda/envs/lerobot'
+        active.with_name('collector').rename(active)
+        (active/'conda-meta').mkdir()
+        (active/'conda-meta/history').write_text('original environment')
+        self.config.write_bytes(self.config.read_bytes().replace(b'envs/collector/bin/python', b'envs/lerobot/bin/python').replace(b'export JPEG_DECODER=opencv\n',b'')
+                                + b'# operator calibration\nexport EXTRA=unchanged\n')
+        command('git','-C',self.dest,'switch','-c','collector/s3-camera-640')
+        (self.src/'scripts/deploy_gpu.py').touch()
+        (self.src/'scripts/setup_collector_env.py').write_text(INSTALLER + """
+if action == 'create' and '--recovery-for' in args:
+    import json, shutil, os
+    assert os.environ['CONDA_ALWAYS_COPY'] == 'true'
+    py.unlink(); shutil.copy2(sys.executable, py)
+    prefix = py.parents[1]; st = prefix.stat()
+    record = dict(status='ready',stage='packages',prefix_id=[st.st_dev,st.st_ino],
+                  recovery_for=args[args.index('--recovery-for')+1],
+                  spec=dict(prefix=str(prefix), backend=args[args.index('--backend')+1],clone=args[args.index('--clone')+1]))
+    marker = prefix.parent/('.collector-setup-'+name+'.json')
+    marker.write_text(json.dumps(record)); marker.chmod(0o600)
+""")
+        self.commit('supports private repair')
+        req = dict(self.branch_request(['main']), env_name='lerobot', backend='auto')
+        self.hardware.return_value = dict(name='fixture GPU',driver='550.90.07')
+        imports = patch.object(target,'probe_python',return_value=dict(py312=True,sdk=True))
+        imports.start(); self.addCleanup(imports.stop)
+        probe = patch.object(target.gpu,'probe_jpeg',side_effect=lambda p: 'CPU build' if p==active else '')
+        self.jpeg = probe.start(); self.addCleanup(probe.stop)
+        return active, req
+
+    def test_343_auto_repairs_cpu_build_without_changing_original_or_other_site_fields(self):
+        active, req = self.gpu_upgrade()
+        occupied = active.with_name('collector_nvjpeg')
+        occupied.mkdir(); (occupied/'mine').touch()
+        state = target.plan(req)
+        prefix = active.with_name('collector_nvjpeg_2')
+        self.assertEqual(state['runtime']['name'],prefix.name)
+        self.assertEqual(state['runtime']['clone'],str(active))
+        self.assertEqual(state['settings']['JPEG_DECODER'],'nvjpeg')
+        self.assertFalse(prefix.exists())
+        self.apply(req)
+        self.assertEqual(target.site(self.config)[0]['LEROBOT_PY'],str(prefix/'bin/python'))
+        self.assertIn(b'# operator calibration\nexport EXTRA=unchanged\n',self.config.read_bytes())
+        self.assertEqual(target.checkout(self.dest),dict(branch='main',sha=req['sha']))
+        self.assertTrue((occupied/'mine').exists())
+        self.assertEqual((active/'conda-meta/history').read_text(),'original environment')
+        self.assertEqual(self.good_data.read_bytes(),b'never touch recorded data')
+        # Next run uses the verified prefix. No second clone/download.
+        again = target.plan(dict(req, env_name=prefix.name))
+        self.assertEqual((again['environment'],again['package_access'],again['changes']),('check',None,{}))
+
+    def test_failed_gpu_activation_restores_site_and_reuses_only_verified_private_clone(self):
+        active, req = self.gpu_upgrade()
+        before = self.config.read_bytes()
+        with patch.object(target,'activate_upgrade',side_effect=ValueError('activation blocked')), self.assertRaisesRegex(ValueError,'activation blocked'):
+            self.apply(req)
+        self.assertEqual(self.config.read_bytes(),before)
+        self.assertEqual(target.checkout(self.dest)['branch'],'collector/s3-camera-640')
+        state = target.plan(req)
+        self.assertEqual((state['runtime']['name'],state['environment'],state['package_access']),('collector_nvjpeg','check',None))
+        self.apply(req)
+        self.assertEqual((active/'conda-meta/history').read_text(),'original environment')
+
+    def test_nvjpeg_failure_never_falls_back_or_deletes_branch(self):
+        active, req = self.gpu_upgrade()
+        before = self.config.read_bytes()
+        self.hardware.return_value['driver'] = '520.61.05'
+        with self.assertRaisesRegex(ValueError,'driver|Driver'): self.apply(req)
+        self.assertFalse(active.with_name('collector_nvjpeg').exists())
+        # A currently working decoder on an older driver does not require cu126.
+        self.jpeg.side_effect = lambda p: ''
+        self.assertEqual(target.plan(req)['environment'],'check')
+        self.hardware.return_value['driver'] = '550.90.07'
+        self.jpeg.side_effect = lambda p: 'CPU build' if p==active else 'GPU decode mismatch'
+        with self.assertRaisesRegex(ValueError,'decode mismatch'): self.apply(req)
+        self.assertEqual(self.config.read_bytes(),before)
+        self.assertEqual(target.checkout(self.dest)['branch'],'collector/s3-camera-640')
+        self.assertEqual(self.good_data.read_bytes(),b'never touch recorded data')
+
+    def test_private_repair_obeys_offline_policy_free_space_and_receipt_ownership(self):
+        active, req = self.gpu_upgrade()
+        prefix = active.with_name('collector_nvjpeg')
+        marker = marker_for(prefix)
+        self.conda.write_text(self.conda.read_text().replace('"offline":false','"offline":true'))
+        with patch.object(target.shutil, 'disk_usage', return_value=Mock(free=1024)):
+            with self.assertRaisesRegex(ValueError, '16 GiB'): target.plan(req)
+        self.assertFalse(prefix.exists())
+        prefix.joinpath('bin').mkdir(parents=True)
+        (prefix/'bin/python').touch()
+        rec = dict(status='failed', stage='packages', prefix_id=prefix_id(prefix), recovery_for=str(active),
+                   spec=dict(prefix=str(prefix), clone=str(active), backend='nvjpeg'))
+        marker.write_text(json.dumps(rec)); marker.chmod(0o600)
+        state = target.plan(req)
+        self.assertEqual((state['runtime']['name'], state['environment'], state['package_access']),
+                         (prefix.name,'resume','offline'))
+        with patch.object(target.subprocess,'run',side_effect=RuntimeError('intercept')) as run:
+            with self.assertRaisesRegex(RuntimeError,'intercept'): target.qualify(self.src, state)
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index('--package-access')+1], 'offline')
+        self.assertIn('--resume',args)
+        marker.write_text(json.dumps(dict(rec,prefix_id=[-1,-1])))
+        self.assertEqual(target.plan(req)['runtime']['name'],'collector_nvjpeg_2')
+
+    def test_fresh_gpu_environment_allowed_only_without_a_vendor_sdk_requirement(self):
+        active, req = self.gpu_upgrade()
+        with patch.object(target,'probe_python',return_value={'py312':False,'sdk':False}):
+            self.assertEqual(target.gpu_environment(req, active, 'check', sdk=False)['clone'],'')
+            with self.assertRaisesRegex(ValueError,'required camera SDK'):
+                target.gpu_environment(req, active, 'check', sdk=True)
+        self.assertFalse(active.with_name('collector_nvjpeg').exists())
+
+    def test_legacy_storage_default_is_reused_without_prompting_or_creating_it(self):
+        self.apply()
+        self.config.unlink()
+        script = self.dest/'start_lerobot_official_collect.sh'
+        script.write_text('OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-${HOME}/collector_data}"\n')
+        command('git','-C',self.dest,'-c','user.email=t@local.invalid','-c','user.name=test','commit','-am','legacy default')
+        req = dict(self.req,mode='upgrade')
+        with patch.object(target,'probe_python',return_value={}), patch.object(target,'factory_settings',return_value={}):
+            found = target.discover(req)
+        conn = Mock()
+        conn.worker.side_effect = lambda phase, q: {'disk':target.storage(q['path'],self.home,allow_create=q['create'],home_only=q['home_only'])}
+        with patch('builtins.input',side_effect=AssertionError), redirect_stdout(io.StringIO()):
+            picked = wizard.select_storage(conn,req,found,False)
+        self.assertEqual(picked['data'],str(self.home/'collector_data'))
+        self.assertFalse(Path(picked['data']).exists())
+
     def test_install_vs_upgrade_conflicts_and_provenance(self):
         with self.assertRaisesRegex(ValueError,'Nothing installed'):
             target.plan(dict(self.req,mode='upgrade'))
@@ -343,6 +475,8 @@ class ReleaseTests(unittest.TestCase):
         self.config.write_text(original)
         self.apply(dict(self.req, mode='upgrade', camera='ros', sha=self.commit('new')))
         self.assertEqual(self.config.read_text(),original)
+        with self.assertRaisesRegex(ValueError,'already decoded'):
+            target.plan(dict(self.req, mode='upgrade', camera='ros', backend='nvjpeg'))
 
     def test_preserve_operator_site_file_on_publish_failure(self):
         self.config.parent.mkdir(parents=True)
@@ -355,6 +489,31 @@ class ReleaseTests(unittest.TestCase):
                 self.config.write_text('# edited\n')
                 raise RuntimeError('publish error')
         self.assertEqual(self.config.read_text(),'# edited\n')
+
+    def test_runtime_edit_preserves_format_and_never_overwrites_a_concurrent_edit(self):
+        self.config.parent.mkdir(parents=True)
+        original = b"# factory\r\n  export LEROBOT_PY='/old path'  # recorder\r\nEXTRA=1\r\n"
+        self.config.write_bytes(original); self.config.chmod(0o640)
+        previous, digest = target.site(self.config)
+        changes = dict(LEROBOT_PY='/new path', JPEG_DECODER='nvjpeg')
+        with target.site_guard(self.config, {}, digest, changes):
+            self.assertEqual(self.config.read_bytes(),
+                             original.replace(b'/old path',b'/new path') + b'export JPEG_DECODER=nvjpeg\r\n')
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(command(sys.executable,'-IB',wizard.ROOT/'scripts/deploy_site.py'), '/new path\nnvjpeg')
+        with self.assertRaisesRegex(ValueError,'Only verified'):
+            deploy_site.runtime_edit(original, {'ROBOT_ID':'changed'}, previous)
+        digest = target.site(self.config)[1]
+        actual_exchange = deploy_site.exchange
+        def edit_before_swap(a,b):
+            self.config.write_text('# operator changed before activation\n')
+            actual_exchange(a,b)
+        with patch.object(deploy_site,'exchange') as swap:
+            swap.side_effect = lambda a,b: (edit_before_swap if swap.call_count == 1 else actual_exchange)(a,b)
+            with self.assertRaisesRegex(ValueError,'changed before activation'):
+                with target.site_guard(self.config,{},digest,{'JPEG_DECODER':'opencv'}):
+                    self.fail('checkout must not activate')
+        self.assertEqual(self.config.read_text(),'# operator changed before activation\n')
 
     def test_core_wizard_against_isolated_target(self):
         key = self.root/'ephemeral'
@@ -389,8 +548,8 @@ class ReleaseTests(unittest.TestCase):
             if 'address' in prompt.lower():
                 self.assertEqual(prompt, "Enter your robot's IP address: ")
                 return 'demo@example.invalid:2222'
-            if 'Existing deployment' in prompt: return 'upgrade'
-            if 'Upgrade branch:' in prompt: return 'main'
+            if 'Existing deployment' in prompt: return 'main'
+            if 'Upgrade branch:' in prompt: self.fail('branch choice was already made')
             if 'Data parent' in prompt: return str(self.data)
             if 'Accept local storage' in prompt: return 'local'
             if 'Is this the target robot?' in prompt: return '' if len(sessions) == 1 else 'YES'
@@ -426,7 +585,8 @@ class ReleaseTests(unittest.TestCase):
     def test_edit_settings_eof_and_exit_do_not_apply_and_failure_names_step_and_reason(self):
         who = dict(host='autolife-robot-367', user='ubuntu', robot_id='367')
         plan = dict(storage=dict(mount=dict(target='/', source='fixture', fstype='ext4')), dest='/checkout',
-                    environment='create', settings={'LEROBOT_PY':'/collector/python'}, sdk=True, package_access=None)
+                    environment='create', settings={'LEROBOT_PY':'/collector/python'}, sdk=True, package_access=None,
+                    runtime=dict(backend='cpu',hardware=None))
         def settings(conn, req, host, advanced):
             req.update(model='s3', domain='0', data='/data', create_data=False, backend='auto', clone='', helper='', camera='auto')
         for answers, failure, status in ((['edit','settings','exit'], None, 0), ([EOFError()], None, 1),
@@ -627,7 +787,7 @@ class ReleaseTests(unittest.TestCase):
         state = target.plan(req)
         self.assertEqual(state['environment'], 'resume')
         with patch.object(target.subprocess, 'run') as qualify:
-            target.qualify(self.src, req, state)
+            target.qualify(self.src, state)
         cmd = qualify.call_args_list[0].args[0]
         self.assertIn('--resume', cmd)
         self.assertEqual(cmd[cmd.index('--name')+1], retry.name)
@@ -752,6 +912,8 @@ class AuthenticationTests(unittest.TestCase):
                                    capture=not stream, stream_output=stream)
 
     def test_lost_ssh_receipt_cannot_be_reported_as_success(self):
+        self.assertEqual(wizard.failure_reason(b'Data directory ready: /somewhere\nChecking ROS imports, JPEG decode ...\n',
+                                               'subprocess exited with status 3'), 'subprocess exited with status 3')
         result = subprocess.CompletedProcess([], 255, b'', b'Connection reset by peer\n')
         with patch.object(subprocess, 'run', return_value=result), redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, '255; the remote result is unconfirmed.*Connection reset'):
@@ -786,15 +948,15 @@ class AuthenticationTests(unittest.TestCase):
             root = wizard.ROOT
             guide = (root/'docs'/f'NEW_ROBOT_DEPLOYMENT{suffix}.md').read_text()
             ref = (root/'docs'/f'PARAMETER_REFERENCE{suffix}.md').read_text()
-            for text in ('(yes/edit/exit) [yes]', '(keep/main/other/exit) [keep]',
+            for text in ('(yes/edit/exit) [yes]', '(keep/main/other/exit) [keep]', 'connect/keep/main/other/exit',
                          'COLLECTOR DEPLOYMENT SUCCESSFUL', 'COLLECTOR DEPLOYMENT FAILED'):
                 self.assertIn(text, guide)
                 self.assertIn(text, (root/f'README{suffix}.md').read_text())
             self.assertIn('keep/main/other/exit',ref)
             self.assertIn('refs/collector/rollback/<old-sha>',guide)
-            for anchor in ('wizard','new-robot','existing-robot','existing-access','after-install','live-input','stationary'):
+            for anchor in ('wizard','new-robot','existing-robot','gpu-repair','existing-access','after-install','live-input','stationary'):
                 self.assertIn(f'id="{anchor}"', guide)
-            for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--advanced','--identity',
+            for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--backend','--advanced','--identity',
                         '--conda','--prepare-key','--dry-run','--check-teleop','--teleop-seconds'):
                 self.assertIn(f'`{opt}`', ref)
             for code in re.findall(r'^```bash\n(.*?)^```', guide, re.S|re.M):

@@ -2,6 +2,8 @@
 
 [简体中文](ENVIRONMENT_SETUP_zh.md). Deploying from a workstation? Start with the [one-terminal deployment guide](NEW_ROBOT_DEPLOYMENT.md) for a new robot, an upgrade, or a change of computer or network. It handles SSH access and the recording directory. The helper below only sets up the Python environment.
 
+For an existing deployment with a broken GPU decoder, use the [workstation wizard's automatic nvJPEG repair](NEW_ROBOT_DEPLOYMENT.md#gpu-repair). The manual helper below never repairs another environment in place; its `--check` is read-only.
+
 Run from the Collector directory **on the robot**. Requires Linux x86_64,
 Conda, and an existing ROS 2 Jazzy installation. Python 3.12 is used. This is
 not a Jetson/Thor ARM installer.

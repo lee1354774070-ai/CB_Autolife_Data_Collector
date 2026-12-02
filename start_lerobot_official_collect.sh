@@ -20,6 +20,15 @@ for arg in "$@"; do
     esac
 done
 
+# Use the verified site runtime for ordinary and DAgger launches; never execute
+# site.env as shell code. An explicit environment override still wins.
+if [[ -f "${HOME}/.config/autolife_collector/site.env" && ( -z "${LEROBOT_PY:-}" || -z "${JPEG_DECODER:-}" ) ]]; then
+    site_runtime="$(python3 -IB "${SCRIPT_DIR}/scripts/deploy_site.py")"
+    mapfile -t runtime <<< "${site_runtime}"
+    if [[ -n "${runtime[0]:-}" ]]; then export LEROBOT_PY="${LEROBOT_PY:-${runtime[0]}}"; fi
+    if [[ -n "${runtime[1]:-}" && "${IMAGE_SOURCE:-}" != "ros" ]]; then export JPEG_DECODER="${JPEG_DECODER:-${runtime[1]}}"; fi
+fi
+
 # Keep small telemetry/image operations from creating competing BLAS pools.
 # Explicit operator settings win; video/image writer concurrency is unchanged.
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"

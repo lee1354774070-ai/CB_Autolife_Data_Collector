@@ -190,7 +190,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 |---|---|---|
 | `--check-teleop` | 关闭 | 已安装机器人单独只读检查遥操信号，不必真实操作，不安装、不登记密钥、不录制、不发送动作。 |
 | `--teleop-seconds` | `5` | 安装、升级后或单独自检的观察秒数，取 1–30；仅 SSH 的 `connect` 不检查 ROS。 |
-| `--mode` | 自动 | 新机选 `install`；已安装则选 `connect`（默认，仅 SSH）或 `upgrade`。升级时可选 `keep/main/other/exit`；`other` 列出带编号的分支。已有目标分支只能快进；切换成功后删除机器人本地的原分支名。 |
+| `--mode` | 自动 | 新机安装；老机 `connect/keep/main/other/exit`，回车仅 SSH。显式 `upgrade` 时选 `keep/main/other/exit`；`other` 按编号列出分支。只做快进，切换验证后才删原机器人本地分支名。 |
+| `--backend` | 站点配置或 `auto` | 电脑端向导：实测 GPU 解码，必要时自动准备独立环境。`nvjpeg` 必须通过 GPU 验证，`cpu` 则使用 CPU。与视频编码器无关。 |
 | `--host` | 询问地址 | 机器人的 IP/DNS，可合写 `[user@]host[:port]`，IPv6 指定端口须加方括号。 |
 | `--robot-id` | 从主机名后缀核对，缺失才问 | 可显式指定机身编号用来交叉核实。 |
 | `--user`、`--port` | `ubuntu`、`22` | 可选非 root 帐号和 SSH 端口；密码仅由 OpenSSH 提示。 |

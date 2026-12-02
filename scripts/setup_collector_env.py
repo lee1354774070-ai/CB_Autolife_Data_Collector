@@ -24,9 +24,11 @@ import tempfile
 if __package__:
     from ._clone_packages import BASE_ARROW
     from .deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
+    from .deploy_gpu import CUDA_WHEEL, GPU_SPACE_GIB, TORCH, VISION, device
 else:
     from _clone_packages import BASE_ARROW
     from deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
+    from deploy_gpu import CUDA_WHEEL, GPU_SPACE_GIB, TORCH, VISION, device
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
@@ -72,17 +74,7 @@ def conda_executable(explicit=None):
 
 
 def choose_backend(requested):
-    if requested == 'cpu':
-        return 'cpu'
-    try:
-        result = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
-                                capture_output=True, text=True, timeout=10, check=False)
-        available = result.returncode == 0 and bool(result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        available = False
-    if requested == 'nvjpeg' and not available:
-        raise RuntimeError('NVIDIA GPU/driver is not available; no packages were changed.')
-    return 'nvjpeg' if available else 'cpu'
+    return 'nvjpeg' if device(requested) else 'cpu'
 
 
 class CloneCacheMiss(RuntimeError):
@@ -99,7 +91,8 @@ OTHER_ERROR = re.compile(r'^\s*(?!CondaMultiError:)(?:[\w.]+(?:Error|Exception)|
 
 
 def run(command, *, env=None, diagnose_clone=False):
-    print('+ ' + shlex.join(map(str, command)), flush=True)
+    print('Checking ROS imports, JPEG decode and LeRobot data round trip ...' if 'collector-env-check' in command
+          else '+ ' + shlex.join(map(str, command)), flush=True)
     if diagnose_clone:
         # Conda repeats the same offline diagnostic per package (sometimes twice).
         # Only collapse that diagnostic. A coexisting failure must remain fatal.
@@ -181,15 +174,15 @@ def atomic_json(path, payload):
 
 
 def install_commands(conda, prefix, backend, source, *, profile=None, offline=False):
-    flavor = 'cu126' if backend == 'nvjpeg' else 'cpu'
-    torch_pins = [f'torch==2.7.1+{flavor}', f'torchvision==0.22.1+{flavor}']
+    flavor = CUDA_WHEEL if backend == 'nvjpeg' else 'cpu'
+    torch_pins = [f'torch=={TORCH}+{flavor}', f'torchvision=={VISION}+{flavor}']
     create = [conda, 'create', '-y', '-p', prefix]
     create += ['--clone', source] if source else ['python=3.12', 'pip', '--no-default-packages']
     pip = [prefix / 'bin/python', '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check']
     packages = list(PACKAGES)
     if profile is not None:
         if profile['torchaudio']:
-            torch_pins.append(f'torchaudio==2.7.1+{flavor}')
+            torch_pins.append(f'torchaudio=={TORCH}+{flavor}')
         packages[packages.index(f'pyarrow=={BASE_ARROW}')] = 'pyarrow==' + profile['pyarrow']
         if profile['streamlit'] is not None:
             packages.append('streamlit==' + profile['streamlit'])
@@ -252,20 +245,20 @@ def probe(backend, expected=None):
     sys.path.insert(0, str(ROOT))
     import record_lerobot_official as recorder  # Imports ROS and the real recorder dependencies; no node created.
     from jpeg_decoding import select_jpeg_decoder
+    av.logging.set_libav_level(av.logging.ERROR)  # Only this synthetic probe; suppress per-frame x264 statistics.
     if sys.version_info[:2] != (3, 12):
         raise RuntimeError('ROS 2 Jazzy requires this installer to use Python 3.12')
-    extras = {}
     if expected is not None:
-        expected_versions = {'pyarrow': expected['pyarrow']}
+        flavor = CUDA_WHEEL if backend == 'nvjpeg' else 'cpu'
+        expected_versions = {'pyarrow': expected['pyarrow'], 'torch': f'{TORCH}+{flavor}', 'torchvision': f'{VISION}+{flavor}'}
         if expected['streamlit'] is not None:
             expected_versions['streamlit'] = expected['streamlit']
         if expected['torchaudio']:
             import_module('torchaudio')  # Verify the native ABI, not just the wheel metadata.
-            flavor = 'cu126' if backend == 'nvjpeg' else 'cpu'
-            expected_versions.update(torch=f'2.7.1+{flavor}', torchvision=f'0.22.1+{flavor}', torchaudio=f'2.7.1+{flavor}')
-        extras = {name: version(name) for name in expected_versions}
-        if extras != expected_versions:
-            raise RuntimeError(f'Clone package mismatch: {extras}; expected {expected_versions}')
+            expected_versions['torchaudio'] = f'{TORCH}+{flavor}'
+        installed = {name: version(name) for name in expected_versions}
+        if installed != expected_versions:
+            raise RuntimeError(f'Clone package mismatch: {installed}; expected {expected_versions}')
     logging.basicConfig(level=logging.INFO)
     decoder = select_jpeg_decoder('nvjpeg' if backend == 'nvjpeg' else 'opencv',
                                   'cuda:0', logging.getLogger('collector-setup'))
@@ -295,11 +288,8 @@ def probe(backend, expected=None):
         with av.open(str(paths[0])) as container:
             if sum(1 for _ in container.decode(video=0)) != 3:
                 raise RuntimeError('Encoded probe video did not decode to three frames')
-    print(json.dumps({'status': 'ready', 'python': sys.executable, 'jpeg_backend': 'nvjpeg' if decoder else 'opencv',
-                      'cuda': torch.version.cuda, 'packages': {name.split('==')[0]: version(name.split('==')[0])
-                      for name in (*PACKAGES, 'torch', 'torchvision')} | extras,
-                      'verified': ['ROS imports', 'JPEG probe', 'LeRobot save', 'Parquet', 'video decode'],
-                      'hardware_control': False}, indent=2))
+    print(f"Verified: ROS imports, {'nvJPEG' if decoder else 'OpenCV'} decoder, "
+          f"3 Parquet rows and 3 decoded video frames (torch {torch.__version__}).")
 
 
 def main(argv=None):
@@ -340,8 +330,6 @@ def main(argv=None):
     spec = dict(version=2, prefix=str(prefix), backend=backend, clone=str(source) if source else None,
                 ros_setup=str(args.ros_setup.resolve()),
                 commands=[[str(value) for value in command] for command in commands])
-    # Lists round-trip through JSON, so normalize before comparing resumes.
-    spec = json.loads(json.dumps(spec))
     access = confirm_package_access(conda, args.package_access, args.dry_run)
     print('Package access: ' + ('OFFLINE (local packages only).' if access == 'offline' else
                                'SITE (reuse cache; download missing packages).'), flush=True)
@@ -356,7 +344,7 @@ def main(argv=None):
             print('Inherited wheels are checked after clone creation.')
         print('Then: pip check, isolated synthetic probe, configure LEROBOT_PY for this environment only.')
         return
-    required_gb = 16 if backend == 'nvjpeg' else 6
+    required_gb = GPU_SPACE_GIB if backend == 'nvjpeg' else 6
     free = shutil.disk_usage(prefix.parent if prefix.parent.exists() else base).free
     if free < required_gb * 1024 ** 3:
         raise RuntimeError(f'At least {required_gb} GiB free is required before installation; '
@@ -405,7 +393,7 @@ def main(argv=None):
                 commands = install_commands(conda, prefix, backend, source, profile=profile, offline=access == 'offline')
                 state['clone_packages'] = profile
                 atomic_json(marker, state)
-                audio = ('2.7.1+cu126' if backend == 'nvjpeg' else '2.7.1+cpu') if profile['torchaudio'] else '-'
+                audio = f"{TORCH}+{CUDA_WHEEL if backend == 'nvjpeg' else 'cpu'}" if profile['torchaudio'] else '-'
                 print(f"Clone packages: PyArrow={profile['pyarrow']}, "
                       f"TorchAudio={audio}, Streamlit={profile['streamlit'] or '-'}", flush=True)
             for command in commands[1:]:
@@ -424,6 +412,8 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         main()
-    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode or 1)  # Conda/pip/the probe already printed the underlying cause.
+    except (ImportError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         sys.exit(1)

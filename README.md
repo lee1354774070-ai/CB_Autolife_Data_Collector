@@ -15,9 +15,11 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-Already cloned? Run `git pull --ff-only` inside your checkout. At `Enter your robot's IP address:`, enter just the IP. The wizard uses `ubuntu` and port `22` by default. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. With no explicit mode, an existing standard checkout offers `connect` (Enter) or `upgrade`; an absent checkout starts installation planning. After changing computers or networks, use `--mode connect --shell` to guarantee access only.
+Already cloned? Run `git pull --ff-only` inside your checkout. At `Enter your robot's IP address:`, enter just the IP (default: `ubuntu`, port `22`). Verify the SSH fingerprint on first contact. New robot: review the proposed installation. Existing robot: choose **once** from `connect/keep/main/other/exit`. Enter opens SSH only; `keep` updates the current branch; `main` switches to main; `other` lists branches.
 
-During an upgrade, `(keep/main/other/exit) [keep]` lets you update the robot's current branch, switch to `main`, choose another branch from a numbered list, or cancel. After a verified switch, only the previous **robot-local** branch name is removed; its old commit remains recoverable. [Branch selection and checks](docs/NEW_ROBOT_DEPLOYMENT.md#existing-robot).
+**GPU JPEG needs no separate installation command.** On a compatible NVIDIA robot the wizard tests actual nvJPEG pixels, reuses a working recorder, or prepares a separate GPU environment after the final confirmation. It never patches the factory environment, installs a driver or silently switches a required GPU decoder to CPU. To require a GPU even when detection finds none: `python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell`. [GPU repair and recovery](docs/NEW_ROBOT_DEPLOYMENT.md#gpu-repair).
+
+With explicit `--mode upgrade`, the prompt is `(keep/main/other/exit) [keep]`. A verified switch removes only the former **robot-local** branch name; the commit remains recoverable. [Branch selection and checks](docs/NEW_ROBOT_DEPLOYMENT.md#existing-robot).
 
 | Situation | Workstation command from this repository |
 |---|---|

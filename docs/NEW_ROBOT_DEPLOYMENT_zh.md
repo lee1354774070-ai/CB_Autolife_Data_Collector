@@ -87,8 +87,8 @@ python3 scripts/deploy_collector.py --shell
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-1. 输入机器人 IP。若启动时没有指定 `--mode`，发现已有安装后选 `upgrade`；默认的 `connect` 只连接，不升级。
-2. 看到 `(keep/main/other/exit) [keep]` 时，选择要更新的**机器人分支**：
+1. 输入机器人 IP。没指定 `--mode` 时，已有机器人显示 `connect/keep/main/other/exit`：回车仅连接，选分支就直接进入升级，不会再问一遍。
+2. 显式指定 `--mode upgrade` 时提示 `(keep/main/other/exit) [keep]`，选择要更新的**机器人分支**：
 
 | 输入 | 效果 |
 |---|---|
@@ -102,7 +102,20 @@ python3 scripts/deploy_collector.py --mode upgrade --shell
 
 切换时，预览会明确写出将删除哪个分支。新分支和提交验证成功后，只删除机器人本地的原分支名；机器人其他分支、电脑和 GitHub 的分支不动。原提交仍可通过终端打印的 `refs/collector/rollback/<old-sha>` 找回，不出现在分支列表。如果原分支在切换期间被更新或被其他工作树占用，脚本会保留它并报告清理失败；先检查当前检出状态再重试。
 
-升级不搬动数据，也不覆盖 `site.env`。若老机器未登记数据目录，要续录就选原路径，或输入 `local` 改用本地目录。旧版若依赖隐式的 `nas14` 路径，续录前显式将 `OUTPUT_BASE_DIR` 指向原来的实际目录。标准本地目录 `collector_data` 缺失可在确认后重建；其他已配置的挂载缺失时要先恢复。
+升级不搬动数据。向导先复用已登记的路径；没有登记则核实旧启动器中能明确读出的默认路径。旧路径未知或不可用时才需要选择：要续录就恢复或选择原路径；要把新数据放本机才选 `local`。已配置的挂载缺失不会被假建成普通目录。
+
+<a id="gpu-repair"></a>
+### 自动修复 GPU 环境（SHM / ALSHM）
+
+1. 通常不用填显卡、CUDA 或环境名。向导检测显卡和驱动，在录制所用的 Python 中实际解码已知图像。已能解码就复用，即使版本比安装器新也不降级。站点明确指定 CPU 时尊重原设置。**要求必须使用 nvJPEG**（包括原来配置为 CPU 的站点）就在电脑运行：
+
+   ```bash
+   python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell
+   ```
+
+2. 核对预览里的显卡、驱动、原环境、目标环境、下载策略和剩余空间。修复时从已验证的 Python 3.12 环境克隆出 `collector_nvjpeg`，重名就选空闲编号。没有合适的克隆源时，**只有相机接口不依赖原厂 SDK 才会从零创建环境**。安装的是 CUDA 12.6 版 torch 2.7.1 和 torchvision 0.22.1，Conda 所在磁盘至少留 16 GiB。一次确认即覆盖联网策略允许的缺包下载，离线站点绝不下载。
+3. **先验证再启用**：新环境须通过真实 GPU JPEG 像素检查、ROS 导入、所需 SDK 和 LeRobot 合成读写。只可能更新站点文件里的 `LEROBOT_PY`、`JPEG_DECODER`，保留其他配置、原环境和数据。新版启动器自动读取这两个默认值，不执行站点文件中的代码；已打开的机器人终端如果导出过旧值，重新执行 `source "$HOME/.config/autolife_collector/site.env"`。
+4. 失败看 `Reason:`：GPU 不可见、驱动太旧、离线包不全、验证失败都不会降级到 CPU 报成功。不装系统驱动或 CUDA Toolkit，不重启硬件服务。处理原因后重新运行原命令；如果所选旧分支不包含独立环境修复功能，选择 `main` 或已更新的分支。只会续装归属、来源匹配的环境。ROS 图像已经解码，不用 nvJPEG；合成验证不代表真机相机帧率通过验收。
 
 <a id="existing-access"></a>
 ## 2C. 已部署机器人：只换电脑或换网络

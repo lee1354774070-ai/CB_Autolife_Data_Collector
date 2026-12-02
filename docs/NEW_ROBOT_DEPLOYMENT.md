@@ -87,8 +87,8 @@ First let the operator finish the recording, background save and controller sess
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-1. Enter the robot IP. Without an explicit `--mode`, select `upgrade` when asked; the default `connect` only opens access.
-2. At `(keep/main/other/exit) [keep]`, choose which **robot branch** to update:
+1. Enter the robot IP. Without `--mode`, the existing-robot menu offers `connect/keep/main/other/exit`. Enter is SSH only; choosing a branch also selects upgrade, with no second branch question.
+2. With explicit `--mode upgrade`, the prompt is `(keep/main/other/exit) [keep]`. Choose which **robot branch** to update:
 
 | Input | Result |
 |---|---|
@@ -102,7 +102,20 @@ python3 scripts/deploy_collector.py --mode upgrade --shell
 
 On a switch, the preview names the local branch to be removed. After the new branch and commit are verified, only that old robot-local name is removed; other robot branches, workstation branches and GitHub branches are untouched. The old commit remains accessible via the printed `refs/collector/rollback/<old-sha>`, not as a branch. If the previous branch has moved or is now in use, cleanup stops without deleting it; inspect the reported checkout before retrying.
 
-Upgrades do not relocate data or overwrite `site.env`. If a legacy install has no recorded data path, choose its original path to continue, or `local` for home storage. If the old release relied on an implicit `nas14` path, set `OUTPUT_BASE_DIR` to that actual existing directory before resuming. A missing standard local `collector_data` directory may be recreated after approval; restore any other missing configured volume first.
+Upgrades never move existing recordings. The wizard reuses the saved data path or checks the old launcher's literal default. If the legacy path is unknown or unavailable, explicitly restore/select it to continue recording there, or choose `local` for new recordings. A missing configured mount is never recreated as a normal directory.
+
+<a id="gpu-repair"></a>
+### Automatic GPU repair (SHM / ALSHM)
+
+1. Normally there is nothing to fill in: the wizard detects the GPU/driver and tests a known JPEG in the recorder's actual Python. A working CUDA build is kept even if newer than the installer's pins. An explicit site CPU decoder is respected. To require nvJPEG, including on an old CPU-configured site, run:
+
+   ```bash
+   python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell
+   ```
+
+2. Review the GPU, driver, original interpreter, new prefix, download policy and free disk space. A repair clones a verified Python 3.12 environment into `collector_nvjpeg` (or a numbered free name). Without a suitable clone it can create a fresh environment **only when the camera transport does not require the vendor SDK**. The supported wheels are torch 2.7.1 and torchvision 0.22.1 for CUDA 12.6; allow at least 16 GiB on the Conda disk. This approval covers missing package downloads on online sites; offline sites never download.
+3. The wizard checks the new environment, real CUDA JPEG output, ROS imports, required SDK and a synthetic LeRobot write/read **before** activating it. Only the literal `LEROBOT_PY` and `JPEG_DECODER` settings may change; other site entries and existing environments are preserved. The new launcher reads these two defaults without executing the site file. Explicit shell overrides still win: re-source `"$HOME/.config/autolife_collector/site.env"` in an already-open robot shell.
+4. On failure read `Reason:`. A hidden GPU, insufficient driver, incomplete offline cache or failed validation is not a CPU success. No driver, CUDA Toolkit or hardware service is modified. Rerun the same command after resolving the cause. If the selected branch predates private GPU repair, choose `main` or another branch containing it. Only a matching installer-owned repair may resume. ROS image input is already decoded. A synthetic check does not verify live camera rate.
 
 <a id="existing-access"></a>
 ## 2C. New workstation or new network: access only

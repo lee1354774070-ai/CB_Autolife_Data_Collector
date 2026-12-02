@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import setup_collector_env as setup
+import deploy_gpu
 REAL_RUN = setup.run
 
 
@@ -299,15 +300,30 @@ class EnvironmentSetupTest(unittest.TestCase):
         self.runner.assert_not_called()
 
     def test_gpu_detection_requires_successful_device_query(self):
-        with patch.object(setup.subprocess, 'run', return_value=Mock(returncode=0, stdout='RTX GPU\n')):
+        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES='0'), patch.object(setup.subprocess, 'run', return_value=Mock(returncode=0, stdout='RTX GPU, 570.10\n')):
             self.assertEqual(setup.choose_backend('auto'), 'nvjpeg')
-        with patch.object(setup.subprocess, 'run', side_effect=FileNotFoundError):
+        with patch.object(setup.subprocess, 'run', side_effect=FileNotFoundError), patch('deploy_gpu.nvidia_present',return_value=False):
             self.assertEqual(setup.choose_backend('auto'), 'cpu')
-            with self.assertRaisesRegex(RuntimeError, 'not available'):
+            with self.assertRaisesRegex(ValueError, 'not available'):
                 setup.choose_backend('nvjpeg')
         with patch.object(setup.subprocess, 'run') as run:
             self.assertEqual(setup.choose_backend('cpu'), 'cpu')
             run.assert_not_called()
+        with patch.object(setup.subprocess,'run',side_effect=FileNotFoundError), patch.object(deploy_gpu,'nvidia_present',return_value=True):
+            with self.assertRaisesRegex(ValueError,'host driver'): setup.choose_backend('auto')
+        with patch.dict(os.environ,CUDA_VISIBLE_DEVICES='-1'), patch.object(setup.subprocess,'run',return_value=Mock(returncode=0,stdout='GPU, 550.90\n')):
+            with self.assertRaisesRegex(ValueError,'hidden'): setup.choose_backend('nvjpeg')
+
+    def test_gpu_preflight_distinguishes_fixable_packages_from_unavailable_devices(self):
+        for status, reason, expected in [('ok','',''), ('packages','CPU-only torch','CPU-only torch'),
+                                         ('blocked','CUDA out of memory',None), ('unexpected','',None)]:
+            with self.subTest(status=status), patch.object(deploy_gpu.subprocess,'run',return_value=Mock(stdout=json.dumps([status,reason]))):
+                if expected is None:
+                    with self.assertRaises(ValueError): deploy_gpu.probe_jpeg(self.prefix)
+                else:
+                    self.assertEqual(deploy_gpu.probe_jpeg(self.prefix),expected)
+        with patch.object(deploy_gpu.subprocess,'run',side_effect=subprocess.TimeoutExpired('probe',30)):
+            with self.assertRaisesRegex(ValueError,'timeout'): deploy_gpu.probe_jpeg(self.prefix)
 
     def test_gpu_package_plan_pins_both_install_steps(self):
         commands = setup.install_commands(Path('/conda'), Path('/env'), 'nvjpeg', None)

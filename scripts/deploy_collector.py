@@ -20,15 +20,16 @@ import tempfile
 
 if __package__:
     from .deploy_git import branch_refs, can_advance, has_entrypoints
+    from .deploy_gpu import GPU_PACKAGES, GPU_SPACE_GIB
 else:
     from deploy_git import branch_refs, can_advance, has_entrypoints
+    from deploy_gpu import GPU_PACKAGES, GPU_SPACE_GIB
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
-STORAGE_POLICY = ROOT / "recording_paths.py"
-ENV_STATE = WORKER.with_name("deploy_env_state.py")
-GIT_HELPERS = WORKER.with_name("deploy_git.py")
+WORKER_MODULES = (ROOT / "recording_paths.py", *(WORKER.with_name(name + ".py") for name in
+                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site")))
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
 
 
@@ -49,7 +50,7 @@ def failure_reason(raw, fallback):
     wrapper = last = ""
     for line in reversed(plain.splitlines()):
         line = line.strip()
-        if not line or line.startswith("+ "):
+        if not line or line.startswith(("+ ", "Data directory ready:", "Checking ROS imports,", "Package access:")):
             continue
         if line.startswith(("Shared connection to ", "Connection to ")) and line.endswith("closed."):
             continue
@@ -121,7 +122,7 @@ def checked(cmd, *, capture=False, stream_output=False, **kwargs):
     else:
         result = subprocess.run(cmd, stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE, **kwargs)
         code, tail, output = result.returncode, result.stderr, result.stdout
-        if tail:
+        if tail and not code:
             print(tail.decode(errors="replace"), end="", file=sys.stderr, flush=True)
     if code:
         # Do not dump the SSH command: it contains the entire bootstrap program.
@@ -187,11 +188,11 @@ class Connection:
                     self.worker("unstage", payload)
                 except (OSError, RuntimeError) as exc:
                     print(f"Bundle cleanup not confirmed: {exc}", file=sys.stderr)
-        bootstrap = ("import sys, types\nfor name in ('recording_paths','deploy_env_state','deploy_git'):\n"
+        bootstrap = ("import sys, types\nfor name in sys.argv.pop(1).split(','):\n"
                      " m = sys.modules[name] = types.ModuleType(name)\n"
                      " exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
-        program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, STORAGE_POLICY.read_text(),
-                              ENV_STATE.read_text(), GIT_HELPERS.read_text(), WORKER.read_text(), phase, json.dumps(req)])
+        program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, ",".join(p.stem for p in WORKER_MODULES),
+                              *(p.read_text() for p in WORKER_MODULES), WORKER.read_text(), phase, json.dumps(req)])
         interactive = phase == "apply"
         live_output = phase in ("enroll", "apply", "stage", "unstage", "teleop")
         result = checked(self.session() + ["-tt" if interactive else "-T", self.host, program],
@@ -306,8 +307,7 @@ def select_storage(conn, req, host, advanced):
     saved = host["site"].get("OUTPUT_BASE_DIR")
     local_path = str(Path(host["home"]) / "collector_data")
     try_home = not (advanced or req.get("mode") == "upgrade" or host.get("code"))
-    if not saved and (req.get("mode") == "upgrade" or host.get("code")):
-        print("No data path recorded for this existing install. Select the original location or explicitly choose local.")
+    legacy = host.get("legacy_data") if not saved and not advanced else None
     disks = None
     while True:
         home_only = False
@@ -316,6 +316,10 @@ def select_storage(conn, req, host, advanced):
             home_only = saved == local_path
             path, create = saved, home_only
             print("Checking configured data path:", path)
+        elif legacy:
+            path, legacy = legacy, None
+            home_only = create = path == local_path
+            print("Checking existing launcher's recording path:", path)
         elif try_home:
             path, create, home_only = local_path, True, True
             print("Checking local recording directory; no NAS required:", path)
@@ -360,8 +364,6 @@ def select_storage(conn, req, host, advanced):
             continue
         elif disk["local"]:
             print(f"{path} is on OS/home storage, not a separate data mount; recordings can exhaust it.")
-            if not home_only and choice("Accept local storage?", ("local", "back"), "back") != "local":
-                disk = None
         if disk:
             print("Will create after approval:" if disk["create"] else "Reusing existing directory:", path)
             if "free_gib" in result:
@@ -425,7 +427,9 @@ def settings(conn, req, host, advanced):
             recovery_for = str(base / "envs" / name)
             print(f"Leaving incomplete {name} untouched; using {suggested}.")
             name = suggested
-    backend = choice("Codec backend", ("auto","cpu","nvjpeg"), "auto") if advanced else "auto"
+    backend = req.get("requested_backend") or {"nvjpeg":"nvjpeg","opencv":"cpu","strict_cpu":"cpu"}.get(saved.get("JPEG_DECODER"),"auto")
+    if advanced and not req.get("requested_backend"):
+        backend = choice("Codec backend", ("auto","cpu","nvjpeg"), backend)
     usable = [p for p in probes if p["py312"]]
     def probe(path):
         return next((p for p in probes if p["path"] == path), None) or conn.worker("python", dict(req, path=path))
@@ -435,7 +439,7 @@ def settings(conn, req, host, advanced):
         p = probe(helper)
         if preserve and not (p["py312"] and p["helper"]):
             raise ValueError("Saved helper failed the ROS/OpenCV import check.")
-    if (not helper and not preserve) or advanced:
+    if advanced or not helper and (camera == "ros" or saved.get("START_HAND_PRODUCER") == "1"):
         while True:
             path = ask("Helper Python path, - for keyboard/direct cameras only", helper or "-")
             if path == "-":
@@ -468,8 +472,7 @@ def settings(conn, req, host, advanced):
                     clone = str(prefix)
                     break
             print("Supply a verified Python 3.12 prefix; ALSHM requires the camera SDK.")
-    if name in envs and expect_sdk and not probe(str(base/"envs"/name/"bin/python"))["sdk"]:
-        raise ValueError("Existing recorder environment lacks the ALSHM SDK; not modifying it.")
+    req["missing_sdk"] = bool(name in envs and expect_sdk and not probe(str(base/"envs"/name/"bin/python"))["sdk"])
     req.update(model=model, domain=domain, camera=camera, env_name=name, backend=backend, helper=helper,
                clone=clone, expect_sdk=expect_sdk, recovery_for=recovery_for)
     req.update(select_storage(conn, req, host, advanced))
@@ -486,6 +489,7 @@ def arguments(argv=None):
     p.add_argument("--port", help="Port (22)")
     p.add_argument("--identity", type=Path, help="Local private key path; never transferred")
     p.add_argument("--conda", help="Nonstandard robot Conda executable")
+    p.add_argument("--backend", choices=("auto", "nvjpeg", "cpu"), help="Recorder JPEG backend; default: site setting or GPU autodetection")
     p.add_argument("--advanced", action="store_true", help="Review and override settings before confirmation")
     p.add_argument("--shell", action="store_true", help="Open robot shell in the same terminal after verification")
     p.add_argument("--check-teleop", action="store_true",
@@ -495,6 +499,8 @@ def arguments(argv=None):
     offline.add_argument("--dry-run", action="store_true", help="Offline preview; no SSH or writes")
     offline.add_argument("--prepare-key", action="store_true", help="Prepare and display the public key offline")
     args = p.parse_args(argv)
+    if args.backend and (args.mode == "connect" or args.prepare_key or args.check_teleop):
+        p.error("--backend is only for installation or upgrade.")
     if args.prepare_key and any((args.mode, args.robot_id, args.host, args.user, args.port, args.conda, args.shell, args.advanced,
                                  args.check_teleop, args.teleop_seconds is not None)):
         p.error("--prepare-key accepts only --identity")
@@ -505,7 +511,7 @@ def arguments(argv=None):
     return args
 
 
-def choose_upgrade_branch(old, robot_heads, workstation_head):
+def choose_upgrade_branch(old, robot_heads, workstation_head, initial=None):
     """Resolve an exact source ref without switching either checkout during planning."""
     current = old["branch"]
     refs = branch_refs(ROOT, include_origin=True)
@@ -516,8 +522,9 @@ def choose_upgrade_branch(old, robot_heads, workstation_head):
         raise ValueError("Robot branch changed during inspection; review a new plan.")
     print(f"Current robot branch: {current or '(detached)'} at {old['sha']}")
     while True:
-        action = choice("Upgrade branch: keep current, switch to main, choose another, or exit",
-                        ("keep", "main", "other", "exit"), "keep")
+        action = initial or choice("Upgrade branch: keep current, switch to main, choose another, or exit",
+                                   ("keep", "main", "other", "exit"), "keep")
+        initial = None
         if action == "exit":
             return None
         branch = current if action == "keep" else "main"
@@ -585,7 +592,7 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
     while True:
         branch, ref, sha = (old["branch"] if old else "main"), "HEAD", head
         if upgrade:
-            chosen = choose_upgrade_branch(old, found["branches"], head)
+            chosen = choose_upgrade_branch(old, found["branches"], head, req.pop("branch_choice", None))
             if chosen is None:
                 print("Cancelled; no key enrolled or deployment applied.")
                 return "exit"
@@ -596,20 +603,25 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         if upgrade and (approved["old"] != old or approved["release"]["base"] != base):
             raise ValueError("Robot checkout or destination tip changed since selection; review a new plan.")
         m = approved["storage"]["mount"]
+        rt = approved["runtime"]
         print(f"\nPlan: {req['mode']}  {who['host']}/{who['robot_id']}  {req['model']}  ROS_DOMAIN_ID={req['domain']}"
               f"\nRelease: {old['sha'] if old else '(new)'} -> {sha}\nWorkstation source: {ref}"
               f"\nRobot branch: {(old['branch'] or '(detached)') if old else '(new)'} -> {branch or '(detached)'}"
               f"\nCheckout: {approved['dest']}"
               f"\nData: {req['data']} ({m['target']} | {m['source']} | {m['fstype']}); create={req['create_data']}"
-              f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={req['backend']}"
-              f"\nClone: {req['clone'] or '-'}   Helper: {req['helper'] or '-'}"
+              f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={rt['backend']}"
               f"\nCamera: {req['camera']}; SDK check={approved['sdk']}"
               "\nNo services, controllers or recordings will be started.", flush=True)
-        if upgrade:
-            print(f"Destination tip: {base or '(new branch)'} -> {sha}")
-            if old["branch"] and branch != old["branch"]:
-                print(f"After verification: DELETE robot-local branch '{old['branch']}'. "
-                      "Its commit remains recoverable; workstation and GitHub branches are unchanged.")
+        if rt["hardware"]:
+            print(f"GPU: {rt['hardware']['name']}; driver {rt['hardware']['driver']}. Strict nvJPEG; no CPU fallback.")
+            if rt["reason"]:
+                print(f"GPU environment repair: {rt['reason']}\nKeep existing environment: {rt['owner']}")
+            if approved["environment"] != "check":
+                print(f"Packages: {GPU_PACKAGES}; disk: {GPU_SPACE_GIB} GiB minimum, "
+                      f"{found['conda_free_gib']} GiB available. Clone: {rt['clone'] or '(fresh)'}")
+        if upgrade and old["branch"] and branch != old["branch"]:
+            print(f"After verification: DELETE robot-local branch '{old['branch']}'. "
+                  "Its commit remains recoverable; workstation and GitHub branches are unchanged.")
         if approved["package_access"]:
             print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
                   if approved["package_access"] == "offline" else
@@ -647,14 +659,20 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
 
 def review_robot(conn, tmp, args, progress):
     rid = number(args.robot_id, 1, 999999999, "robot ID") if args.robot_id else None
-    req = dict(user=conn.user, robot_id=rid, conda=args.conda, mode=args.mode)
+    req = dict(user=conn.user, robot_id=rid, conda=args.conda, mode=args.mode, requested_backend=args.backend)
     progress.step = "Verify robot identity and select operation"
     who = conn.worker("identity", req)
     if args.check_teleop:
         req["mode"] = "teleop"
     elif not req["mode"]:
-        req["mode"] = (choice("Existing deployment: access only or upgrade?", ("connect", "upgrade"), "connect")
-                       if conn.worker("presence", req) else "install")
+        req["mode"] = "install"
+        if conn.worker("presence", req):
+            pick = choice("Existing deployment: SSH only, update current, switch to main, list branches, or exit",
+                          ("connect", "keep", "main", "other", "exit"), "connect")
+            if pick == "exit":
+                return "exit"
+            req["mode"] = "connect" if pick == "connect" else "upgrade"
+            req["branch_choice"] = pick
     rid = who["robot_id"]
     if not rid and req["mode"] != "connect":
         rid = conn.worker("id_hint", req)
@@ -706,8 +724,9 @@ def main(argv=None, *, progress=None):
         if args.check_teleop:
             print("OFFLINE PLAN ONLY: SSH -> verify target -> observe live state, targets and buttons. No SSH or writes.")
         else:
-            print("OFFLINE PLAN ONLY: SSH -> identity -> choose branch on upgrade -> discover settings/storage -> confirm -> verify independent key login"
-                  " -> stage committed revision -> synthetic checks -> activate -> passive teleop check. connect = access only. No SSH or writes.")
+            print("OFFLINE PLAN ONLY: SSH -> identity and branch -> discover settings and test the decoder -> confirm"
+                  " -> verify key -> stage code and any required private environment -> synthetic checks"
+                  " -> activate -> passive teleop check. connect = access only. No SSH or writes.")
         return
     if not sys.stdin.isatty():
         raise ValueError("Use an interactive terminal; do not pipe passwords.")

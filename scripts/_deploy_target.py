@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import contextlib
 import fcntl
 import hashlib
 import json
@@ -11,7 +10,6 @@ from pathlib import Path
 import platform
 import pwd
 import re
-import shlex
 import shutil
 import socket
 import stat
@@ -24,10 +22,14 @@ if __package__:
     from .deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
     from .deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                              remove_previous_branch, rollback_ref)
+    from . import deploy_gpu as gpu
+    from .deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 else:
     from deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
     from deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                             remove_previous_branch, rollback_ref)
+    import deploy_gpu as gpu
+    from deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 
 
 REPO = "CB_Autolife_Data_Collector"
@@ -36,9 +38,6 @@ ROS = Path("/opt/ros/jazzy/setup.bash")
 ALSHM = Path("/dev/shm/alshm_camera_rgbd_head_rgbd")
 LEGACY = Path("/dev/shm/camera_metadata_struct_rgbd_head_color")
 PROC = Path("/proc")
-SETTINGS = Path(".config/autolife_collector/site.env")
-FIELDS = {"ROBOT_ID", "ROBOT_TYPE", "ROS_DOMAIN_ID", "OUTPUT_BASE_DIR", "LEROBOT_PY",
-          "ROBOT_PY", "START_HAND_PRODUCER", "IMAGE_SOURCE"}
 
 
 def require(condition, message):
@@ -83,29 +82,6 @@ def checkout(path):
         require(not (path / ".git" / marker).exists(), f"Unfinished Git operation: {marker}")
     branch = git(path, "branch", "--show-current")
     return {"sha": git(path, "rev-parse", "HEAD"), "branch": branch}
-
-
-def site(path, extra_fields=()):
-    """Never execute an operator-supplied shell file or return unrelated credentials."""
-    if not os.path.lexists(path):
-        return {}, None
-    require(path.is_file() and not path.is_symlink(), "Unsupported site.env file or symlink.")
-    raw = path.read_bytes()
-    found = {}
-    for line in raw.decode().splitlines():
-        words = shlex.split(line, comments=True)
-        if words[:1] == ["export"]:
-            words = words[1:]
-        if not words:
-            continue
-        require(len(words) == 1 and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]),
-                "site.env must contain plain assignments/comments; review complex shell configuration manually.")
-        key, value = words[0].split("=", 1)
-        if key in FIELDS or key in extra_fields:
-            require(key not in found and not any(c in value for c in '$`\r\n;'),
-                    f"Duplicate or dynamic {key} in site.env; not overwriting it.")
-            found[key] = value
-    return found, hashlib.sha256(raw).hexdigest()
 
 
 def absolute(value):
@@ -251,7 +227,14 @@ def disk_choices(home):
 def discover(req):
     host = inspect_host(req)
     if req["mode"] == "upgrade" and host["code"]:
-        host["branches"] = {name: sha for name, (_, sha) in branch_refs(Path(host["home"]) / REPO).items()}
+        repo = Path(host["home"]) / REPO
+        host["branches"] = {name: sha for name, (_, sha) in branch_refs(repo).items()}
+        if not host["site"].get("OUTPUT_BASE_DIR"):
+            # Inspect only the committed literal default; never run legacy shell code.
+            launch = git(repo, "show", "HEAD:start_lerobot_official_collect.sh")
+            m = re.search(r'^OUTPUT_BASE_DIR="\$\{OUTPUT_BASE_DIR:-(\$\{HOME\}/|\$HOME/|/)([\w./-]+)\}"$', launch, re.M)
+            if m:
+                host["legacy_data"] = str((Path("/") if m[1] == "/" else Path(host["home"])) / m[2])
     base, saved = Path(host["base"]), host["site"]
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
     if req["mode"] == "install" and not host["code"] and host["site_digest"] is None:
@@ -263,8 +246,41 @@ def discover(req):
                         (receipt(dest.with_name(n)) or {}).get("status", "ready") == "ready"]
     paths = [saved.get("ROBOT_PY"), saved.get("LEROBOT_PY"),
              *(str(base/"envs"/n/"bin/python") for n in names if n in host["envs"]), "/usr/bin/python3"]
-    return dict(host, factory=factory_settings(),
+    return dict(host, factory=factory_settings(), conda_free_gib=shutil.disk_usage(base).free // 1024**3,
                 interpreters=[probe_python(x) for x in dict.fromkeys(paths) if x])
+
+
+def gpu_environment(req, active, operation, sdk):
+    """Keep a working decoder. Only a broken GPU package stack needs a private clone."""
+    require(req["camera"] != "ros" or req["backend"] != "nvjpeg",
+            "ROS images are already decoded; nvJPEG requires a SHM or ALSHM JPEG stream.")
+    hardware = None if req["camera"] == "ros" else gpu.device(req["backend"])
+    choice = dict(name=active.name, backend="nvjpeg" if hardware else "cpu", hardware=hardware,
+                  operation=operation, clone=req.get("clone") or "", owner=req.get("recovery_for"), reason="")
+    if not hardware:
+        require(not req.get("missing_sdk"), "Existing recorder environment lacks the required camera SDK.")
+        return choice
+    if operation != "check":
+        gpu.check_install_driver(hardware)
+        return choice
+    reason = gpu.probe_jpeg(active)
+    if not reason and not req.get("missing_sdk"):
+        return choice
+    gpu.check_install_driver(hardware)
+    # Prefer the current recorder's vendor packages. Never alter it, even if
+    # named 'collector'. If necessary, clone a proven factory SDK prefix.
+    source = None
+    for p in dict.fromkeys((active, active.with_name("robot_env_v3"), active.with_name("robot_env"))):
+        if p.is_symlink() or not (p / "conda-meta/history").is_file():
+            continue
+        info = probe_python(str(p / "bin/python"))
+        if info["py312"] and (not sdk or info["sdk"]):
+            source = p
+            break
+    require(source or not sdk, "No cloneable Python 3.12 environment with the required camera SDK; original environment unchanged.")
+    prefix, action = gpu.repair_target(active, source)
+    return dict(choice, name=prefix.name, operation=action, clone=str(source) if source else "",
+                owner=str(active), reason=reason or "camera SDK missing from recorder Python")
 
 
 def plan(req):
@@ -334,15 +350,33 @@ def plan(req):
         values["ROBOT_PY"] = helper
     if req["camera"] != "auto":
         values["IMAGE_SOURCE"] = req["camera"]
+    if "JPEG_DECODER" in host["site"]:
+        values["JPEG_DECODER"] = host["site"]["JPEG_DECODER"]
     if host["site_digest"] is not None:
-        differing = sorted(k for k in FIELDS if (host["site"].get(k) or None) != values.get(k))
+        differing = sorted(k for k in FIELDS if (k not in RUNTIME or k in host["site"]) and
+                           (host["site"].get(k) or None) != values.get(k))
         require(not differing, "site.env differs (" + ", ".join(differing) + "); not overwriting operator configuration.")
     use_sdk = req["camera"] == "alshm" or (req["camera"] == "auto" and (host["alshm"] or req.get("expect_sdk") is True))
-    access = package_access(host["conda"]) if resume or not existing else None
+    operation = "resume" if resume else ("check" if existing else "create")
+    runtime = gpu_environment(req, prefix, operation, use_sdk)
+    selected = prefix.with_name(runtime["name"])
+    values["LEROBOT_PY"] = str(selected / "bin/python")
+    if runtime["hardware"]:
+        values["JPEG_DECODER"] = "nvjpeg"
+    elif req["backend"] == "cpu" and values.get("JPEG_DECODER") != "strict_cpu":
+        values["JPEG_DECODER"] = "opencv"
+    changes = {k:values[k] for k in RUNTIME if k in values and host["site"].get(k) != values[k]}
+    operation = runtime["operation"]
+    if runtime["reason"]:
+        record = receipt(selected)
+    access = package_access(host["conda"]) if operation != "check" else None
+    if access and runtime["hardware"]:
+        require(shutil.disk_usage(selected.parent if selected.parent.exists() else Path(host["base"])).free >= gpu.GPU_SPACE_GIB * 1024**3,
+                f"GPU environment needs at least {gpu.GPU_SPACE_GIB} GiB free on the Conda disk; existing environment unchanged.")
     return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old, release=release, package_access=access,
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
-                storage=disk, resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if resume else None,
-                environment="resume" if resume else ("check" if existing else "create"))
+                storage=disk, resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if record else None,
+                runtime=runtime, changes=changes if host["site_digest"] else {}, environment=operation)
 
 
 def enroll(home, pub):
@@ -382,20 +416,28 @@ def check_candidate(repo, bundle, release):
     git(repo, "remote", "add", "origin", ORIGIN)
 
 
-def qualify(candidate, req, state):
+def qualify(candidate, state):
+    rt = state["runtime"]
     cmd = [sys.executable, "-B", str(candidate / "scripts/setup_collector_env.py"), "--conda", state["conda"],
-           "--name", req["env_name"], "--backend", req["backend"]]
+           "--name", rt["name"], "--backend", rt["backend"]]
     if state["environment"] == "check":
         cmd.append("--check")
     else:
         cmd += ["--package-access", state["package_access"]]
-        if req.get("clone"):
-            cmd += ["--clone", req["clone"]]
-        if req.get("recovery_for"):
-            cmd += ["--recovery-for", req["recovery_for"]]
+        if rt["clone"]:
+            cmd += ["--clone", rt["clone"]]
+        if rt["owner"]:
+            cmd += ["--recovery-for", rt["owner"]]
         if state["environment"] == "resume":
             cmd.append("--resume")
-    subprocess.run(cmd, check=True, cwd=candidate)
+    env = dict(os.environ, CONDA_ALWAYS_COPY="true", PIP_NO_INPUT="1") if state["environment"] != "check" else None
+    subprocess.run(cmd, check=True, cwd=candidate, env=env)
+    if rt["reason"]:
+        prefix = Path(state["settings"]["LEROBOT_PY"]).parents[1]
+        require(gpu.repair_operation(prefix, receipt(prefix), rt["owner"], rt["clone"] or None) == "check",
+                "Repaired environment is not the verified installer-owned prefix; previous runtime retained.")
+        failure = gpu.probe_jpeg(prefix)
+        require(not failure, f"Repaired environment failed real nvJPEG decoding: {failure}")
     subprocess.run(["bash", candidate / "start_lerobot_official_collect.sh", "--help"], cwd=candidate,
                    stdout=subprocess.DEVNULL, check=True)
     if state["sdk"]:
@@ -436,27 +478,6 @@ def check_teleop(req, program):
                     py, "-B", "-s", "-c", program.decode(), "--robot-id", who["robot_id"],
                     "--domain", domain, "--seconds", str(seconds)],
                    cwd=repo, env=env, stdin=subprocess.DEVNULL, check=True, timeout=seconds + 10)
-
-
-@contextlib.contextmanager
-def site_guard(path, values, digest):
-    """Publish only a new site file; never rewrite or roll back an operator-owned file."""
-    require(site(path)[1] == digest, "site.env changed during deployment.")
-    if digest is not None:
-        yield
-        return
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".site-", mode="wb") as tmp:
-        raw = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()).encode()
-        tmp.write(raw)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-        os.link(tmp.name, path)  # Fails instead of overwriting a concurrently created config.
-        try:
-            yield
-        except BaseException:
-            if path.is_file() and not path.is_symlink() and path.samefile(tmp.name) and path.read_bytes() == raw:
-                path.unlink()
-            raise
 
 
 def activate_upgrade(dest, bundle, old, release, data):
@@ -522,6 +543,9 @@ def apply_release(req, approved, stream):
         old, release = state["old"], state["release"]
         sha, branch = release["sha"], release["branch"]
         check_candidate(candidate, bundle, release)
+        if state["runtime"]["reason"] and state["environment"] != "check":
+            require((candidate / "scripts/deploy_gpu.py").is_file(),
+                    "This release predates isolated GPU repair. Select main or another updated branch.")
         disk = state["storage"]
         path = Path(disk["path"])
         idle(path)
@@ -549,13 +573,13 @@ def apply_release(req, approved, stream):
                 os.close(parent)
             require(storage(str(path), home) == ready, "New directory mount changed.")
         print("Data directory ready:", path, flush=True)
-        qualify(candidate, req, state)
+        qualify(candidate, state)
         idle(path)
         require(checkout(dest) == old and destination_tip(dest, old, branch) == release["base"],
                 "Checkout or destination branch changed during validation; not activating.")
         require(path.is_dir() and storage(str(path), home, home_only=req.get("home_only", False)) == ready,
                 "Data mount changed during validation.")
-        with site_guard(settings, state["settings"], state["site_digest"]):
+        with site_guard(settings, state["settings"], state["site_digest"], state["changes"]):
             if old is None:
                 subprocess.run(["mv", "-nT", "--", candidate, dest], check=True)
                 require(not candidate.exists(), "A checkout appeared during deployment; not replacing it.")
@@ -649,5 +673,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except subprocess.CalledProcessError as exc:
+        # Child diagnostics already travel over the same terminal. Do not print its argv again.
+        sys.exit(exc.returncode or 1)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"Deployment stopped: {exc}")
