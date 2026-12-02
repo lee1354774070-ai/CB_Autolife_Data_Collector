@@ -50,7 +50,7 @@ python3 scripts/deploy_collector.py --shell
 
 | When you see… | What to type and why |
 |---|---|
-| Robot address | Current IP or DNS only, e.g. `192.168.48.177` (example, not a default). Defaults to `ubuntu`, port 22. For different credentials/port enter e.g. `operator@robot.example:2222`; IPv6: `user@[fd00::1]:2222`. |
+| `Enter your robot's IP address:` | Type just the robot's current IP, e.g. `192.168.48.177` (example only), then press Enter. The default SSH login is `ubuntu`, port `22`. For DNS or a different login or port, see the [workstation options](PARAMETER_REFERENCE.md). |
 | OpenSSH authenticity / fingerprint (first contact) | Compare SHA256 with the trusted site record. If it matches, type `yes`. If unknown or changed, stop and verify with the administrator; do not bypass host-key checking. A new IP can trigger this again. |
 | `…'s password:` | Enter the **robot account password here**, press Enter; nothing is echoed. If a key works this is skipped. A disconnect/255 is not necessarily a wrong password: read the SSH message and choose `retry` only after checking. |
 | Chassis ID / model, **only if unknown** | Hostname `autolife-robot-367` supplies ID `367`, not its model. If asked, read the label and type the number or `s2`/`s3`. Saved site settings and the factory service environment are preferred to guesses. |

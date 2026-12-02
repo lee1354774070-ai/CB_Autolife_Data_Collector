@@ -473,7 +473,7 @@ def arguments(argv=None):
     p = argparse.ArgumentParser(description="Install, upgrade or reconnect in one workstation terminal.",
                                 epilog="Only native SSH prompts for passwords; they are not stored.")
     p.add_argument("--mode", choices=("install", "upgrade", "connect"), help="Install, upgrade or access only; default: detect")
-    p.add_argument("--host", help="Robot address: [user@]host[:port]")
+    p.add_argument("--host", help="Robot IP address or DNS name; optionally [user@]host[:port]")
     p.add_argument("--robot-id", help="Optional explicit chassis ID to verify")
     p.add_argument("--user", help="Login (ubuntu)")
     p.add_argument("--port", help="Port (22)")
@@ -641,7 +641,7 @@ def main(argv=None, *, progress=None):
     while True:
         progress.operation, progress.step = operation, "Connect to robot over SSH"
         try:
-            host, user, port = endpoint(address or ask("Robot address ([user@]host[:port])"), args.user, args.port)
+            host, user, port = endpoint(address or ask("Enter your robot's IP address"), args.user, args.port)
         except ValueError as exc:
             if address:
                 raise

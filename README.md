@@ -15,7 +15,7 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-Already cloned? Run `git pull --ff-only` inside your checkout. Enter the robot's current address. The default login is `ubuntu`, port `22`. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. With no explicit mode, an existing standard checkout offers `connect` (Enter) or `upgrade`; an absent checkout starts installation planning. After changing computers or networks, use `--mode connect --shell` to guarantee access only.
+Already cloned? Run `git pull --ff-only` inside your checkout. At `Enter your robot's IP address:`, enter just the IP. The wizard uses `ubuntu` and port `22` by default. Verify the SSH host fingerprint and enter the robot password only if OpenSSH asks. With no explicit mode, an existing standard checkout offers `connect` (Enter) or `upgrade`; an absent checkout starts installation planning. After changing computers or networks, use `--mode connect --shell` to guarantee access only.
 
 | Situation | Workstation command from this repository |
 |---|---|

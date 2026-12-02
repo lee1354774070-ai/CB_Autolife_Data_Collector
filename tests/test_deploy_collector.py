@@ -246,7 +246,9 @@ class ReleaseTests(unittest.TestCase):
                 target.apply_release(payload,payload['approved'],stream)
         def answers(prompt):
             prompts.append(prompt)
-            if 'Robot address' in prompt: return 'demo@example.invalid:2222'
+            if 'address' in prompt.lower():
+                self.assertEqual(prompt, "Enter your robot's IP address: ")
+                return 'demo@example.invalid:2222'
             if 'Existing deployment' in prompt: return 'upgrade'
             if 'Data parent' in prompt: return str(self.data)
             if 'Accept local storage' in prompt: return 'local'

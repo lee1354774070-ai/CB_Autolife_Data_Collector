@@ -16,7 +16,7 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-已有电脑仓库先 `git pull --ff-only`。输入机器人当前地址，默认帐号 `ubuntu`、端口 `22`。不指定模式时，机器人标准目录已有 Collector 就会提示 `connect / upgrade`，**直接回车是仅连接**；标准目录不存在才进入新装预览。仅换电脑、IP 或网络，想确保绝不安装，可直接用 `--mode connect --shell`。
+已有电脑仓库先 `git pull --ff-only`。看到 `Enter your robot's IP address:` 时，只填机器人的 IP 即可，不用填帐号或端口；默认使用 `ubuntu` 和端口 `22`。不指定模式时，机器人标准目录已有 Collector 就会提示 `connect / upgrade`，**直接回车是仅连接**；标准目录不存在才进入新装预览。仅换电脑、IP 或网络，想确保绝不安装，可直接用 `--mode connect --shell`。
 
 部署成功后会自动只读检查遥操输入，不用戴头显或移动机器人。已安装的机器人也可在电脑端运行 `python3 scripts/deploy_collector.py --check-teleop` 单独重测。`NOT VERIFIED` 不等于安装失败；普通数采仍是终端按 Enter 开始。
 
