@@ -39,6 +39,8 @@ class EnvironmentSetupTest(unittest.TestCase):
         self.policy = self.stack.enter_context(patch.object(setup, 'package_access', return_value='site'))
         self.calls = []
         self.runner = self.stack.enter_context(patch.object(setup, 'run', side_effect=self.command))
+        self.routing = self.stack.enter_context(patch.object(
+            setup.torch_download, 'install', side_effect=lambda _p, cmd, _f, env, run: run(cmd, env=env)))
         self.checker = self.stack.enter_context(patch.object(setup, 'check_environment'))
         self.profile = self.stack.enter_context(patch.object(setup, 'clone_profile', return_value={
             'torchaudio': False, 'pyarrow': '25.0.0', 'streamlit': None}))
@@ -50,10 +52,14 @@ class EnvironmentSetupTest(unittest.TestCase):
             (self.prefix / 'bin/python').touch()
 
     def test_dry_run_does_not_create_or_install(self):
-        setup.main(self.args + ['--dry-run'])
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            setup.main(self.args + ['--dry-run'])
+        self.assertIn('No probe in preview',log.getvalue())
+        self.assertNotIn('--index-url',log.getvalue())
         self.assertFalse(self.prefix.parent.exists())
         self.runner.assert_not_called()
         self.checker.assert_not_called()
+        self.routing.assert_not_called()
 
     def test_low_disk_space_stops_before_creating_environment(self):
         with patch.object(setup.shutil, 'disk_usage', return_value=Mock(free=1024)):
@@ -78,6 +84,7 @@ class EnvironmentSetupTest(unittest.TestCase):
 
     def test_success_checks_before_publishing_ready(self):
         setup.main(self.args)
+        self.routing.assert_called_once()
         self.checker.assert_called_once_with(self.prefix, 'cpu', self.ros, profile=None)
         state = json.loads(self.marker.read_text())
         self.assertEqual(state['status'], 'ready')
@@ -119,6 +126,7 @@ class EnvironmentSetupTest(unittest.TestCase):
         (self.prefix / 'bin').mkdir(parents=True)
         (self.prefix / 'bin/python').touch()
         setup.main(self.args + ['--check'])
+        self.routing.assert_not_called()
         self.runner.assert_not_called()
         self.profile.assert_not_called()
         self.checker.assert_called_once()
@@ -182,6 +190,7 @@ class EnvironmentSetupTest(unittest.TestCase):
         self.runner.side_effect = self.command
         setup.main(args + ['--resume'])
         self.assertIn('--offline', self.calls[0])
+        self.routing.assert_not_called()
         for cmd in self.calls[1:3]:
             self.assertIn('--no-index', cmd)
             self.assertIn('--no-deps', cmd)

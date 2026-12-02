@@ -22,10 +22,12 @@ import sys
 import tempfile
 
 if __package__:
+    from . import torch_download
     from ._clone_packages import BASE_ARROW
     from .deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
     from .deploy_gpu import CUDA_WHEEL, GPU_SPACE_GIB, TORCH, VISION, device
 else:
+    import torch_download
     from _clone_packages import BASE_ARROW
     from deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
     from deploy_gpu import CUDA_WHEEL, GPU_SPACE_GIB, TORCH, VISION, device
@@ -91,8 +93,13 @@ OTHER_ERROR = re.compile(r'^\s*(?!CondaMultiError:)(?:[\w.]+(?:Error|Exception)|
 
 
 def run(command, *, env=None, diagnose_clone=False):
-    print('Checking ROS imports, JPEG decode and LeRobot data round trip ...' if 'collector-env-check' in command
-          else '+ ' + shlex.join(map(str, command)), flush=True)
+    if 'collector-env-check' in command:
+        message = 'Checking ROS imports, JPEG decode and LeRobot data round trip ...'
+    elif '--require-hashes' in command:
+        message = 'Installing verified Torch wheels from the private local wheelhouse ...'
+    else:
+        message = '+ ' + shlex.join(map(str, command))
+    print(message, flush=True)
     if diagnose_clone:
         # Conda repeats the same offline diagnostic per package (sometimes twice).
         # Only collapse that diagnostic. A coexisting failure must remain fatal.
@@ -126,7 +133,7 @@ def confirm_package_access(conda, requested, preview):
     if not sys.stdin.isatty():
         raise RuntimeError('Package downloads require confirmation: use --package-access site or offline.')
     try:
-        reply = input('Use the local cache and download missing packages from configured sources? '
+        reply = input('Use cached packages and download missing ones (Torch: official or NJU mirror)? '
                       '[download/offline, Enter cancels]: ').strip().lower()
     except EOFError:
         reply = ''
@@ -332,14 +339,17 @@ def main(argv=None):
                 commands=[[str(value) for value in command] for command in commands])
     access = confirm_package_access(conda, args.package_access, args.dry_run)
     print('Package access: ' + ('OFFLINE (local packages only).' if access == 'offline' else
-                               'SITE (reuse cache; download missing packages).'), flush=True)
+                               'SITE (reuse installed packages; auto-select official or NJU for missing Torch wheels).'), flush=True)
     commands = install_commands(conda, prefix, backend, source, offline=access == 'offline')
     if args.dry_run:
         if prefix.exists() or marker.exists():
             raise RuntimeError('Target exists; choose another --name or use --check')
         print(f'Plan only: environment={prefix}, backend={backend}, clone={source or "-"}.')
-        for command in commands:
-            print(shlex.join(map(str, command)))
+        for i, command in enumerate(commands):
+            if i == 1 and access == 'site':
+                print('Torch step: check installed versions; choose official or NJU for missing wheels after confirmation. No probe in preview.')
+            else:
+                print(shlex.join(map(str, command)))
         if source:
             print('Inherited wheels are checked after clone creation.')
         print('Then: pip check, isolated synthetic probe, configure LEROBOT_PY for this environment only.')
@@ -396,8 +406,15 @@ def main(argv=None):
                 audio = f"{TORCH}+{CUDA_WHEEL if backend == 'nvjpeg' else 'cpu'}" if profile['torchaudio'] else '-'
                 print(f"Clone packages: PyArrow={profile['pyarrow']}, "
                       f"TorchAudio={audio}, Streamlit={profile['streamlit'] or '-'}", flush=True)
-            for command in commands[1:]:
-                run(command, env=env)
+            # Select routes only after consent, inside the owned environment.
+            # Neither the real-time network choice nor temporary wheel paths
+            # belong in the receipt used to recognize previous installs.
+            flavor = CUDA_WHEEL if backend == 'nvjpeg' else 'cpu'
+            if access == 'offline':
+                run(commands[1], env=env)
+            else:
+                torch_download.install(prefix, commands[1], flavor, env, run)
+            run(commands[2], env=env)
             check_environment(prefix, backend, args.ros_setup, profile=profile)
             run([conda, 'env', 'config', 'vars', 'set', '-p', prefix, f'LEROBOT_PY={prefix}/bin/python'])
             atomic_json(marker, dict(state, status='ready'))

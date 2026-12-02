@@ -209,7 +209,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 |---|---|---|
 | `--name` | `collector` | Conda 环境名，只选位置；不要向原厂环境安装。 |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` 选择依赖及验证后端，与运行时两个编解码开关独立。 |
-| `--package-access` | 询问 | 单独安装环境时 `site` 表示站点允许才可下载；`offline` 只用本地包。电脑向导自动传已确认的策略。 |
+| `--package-access` | 询问 | `site`：站点允许时，为缺少的 Torch 包在机器人上比较官方和南大线路。`offline`：只用本地包，不测速、不下载。电脑向导自动传入已确认的策略。 |
 | `--clone` | 不设置 | 按名称或绝对路径克隆兼容环境，不修改源。按站点包策略只克隆一次。 |
 | `--conda` | 自动查找 | 指定 Conda 可执行文件绝对路径。 |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | 安装器检查所 source 的系统 ROS 脚本；不等于更改正式启动器支持的 ROS 版本。 |

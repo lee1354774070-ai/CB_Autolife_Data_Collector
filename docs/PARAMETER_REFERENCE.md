@@ -209,7 +209,7 @@ The **robot-side environment installer** (`python3 scripts/setup_collector_env.p
 |---|---|---|
 | `--name` | `collector` | Conda environment name/location only; do not install into a vendor environment. |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` dependency and probe flavor, independent of the runtime JPEG and video settings. |
-| `--package-access` | ask | Direct environment installer: `site` permits downloads if Conda allows them; `offline` requires local packages only. The wizard supplies the confirmed policy. |
+| `--package-access` | ask | `site`: if permitted, missing Torch wheels use the robot's faster eligible official/NJU route. `offline`: no probes or downloads. The wizard supplies the confirmed policy. |
 | `--clone` | unset | Clone a compatible environment name or absolute prefix without changing it. One clone attempt uses the effective package access policy. |
 | `--conda` | autodetect | Absolute path to the Conda executable. |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | ROS setup sourced by the installer probe; does not switch the production launcher's supported ROS distribution. |

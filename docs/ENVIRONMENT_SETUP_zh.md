@@ -44,6 +44,15 @@ python3 scripts/setup_collector_env.py --help
 
 部署失败优先按[电脑端向导的恢复流程](NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)重试。单独使用本工具时，仅对本工具创建、参数完全相同的失败环境，在原命令后加 `--resume`。有完整创建回执才跳过克隆；若创建失败且目标不存在就重新创建。无法证明完整的旧目录不会修改。本次尝试新产生的非空残留保存在终端显示的 `.collector-incomplete-*/prefix`，不是已启用环境，但会占用磁盘空间。
 
+<a id="torch-downloads"></a>
+## Torch 自动选源
+
+仍用原部署命令。确认允许联网后，**机器人本机**检查缺少哪些 CPU 或 CUDA 包，再从官方源和[南京大学镜像](https://help.mirrors.nju.edu.cn/pytorch/)各读同一个实际 wheel 的一小段（每边最多 512 KiB）。南大比官方快超过 25%，或只有南大可用时选南大；速度接近选官方，两边都测不出时先试官方。终端的 `Torch download route:` 会显示选择结果和两边实测速度。不询问国家，不看电脑的位置，也不靠 ping 或公网 IP 判断。
+
+- 只补缺少的 Torch、torchvision、按需启用的 torchaudio，以及锁定的 CUDA 库和 Triton。南大 PyTorch 索引中的 Triton 链接仍在海外，国内路径会改用[南大 PyPI 镜像](https://help.mirror.nju.edu.cn/pypi/?mirror=NJU)上内容相同的文件。
+- 文件暂存在 Conda 所在磁盘。全部通过[官方 SHA-256 和大小校验](../scripts/torch_wheels.json)后才交给 pip 安装。超时、缺包或下载截断时可换源重试该文件；哈希不符则停止。不改系统 pip 配置或 Conda 源。
+- `--check`、`--dry-run`、离线或 pip 禁用索引、Torch 依赖已齐全时都不测速。其他 Collector 软件包仍使用站点原配置。已经在运行的旧安装不会中途切换，不要同时启动另一个安装进程。
+
 ## 安装与验证内容
 
 固定采集基线：LeRobot 0.6.0、torch 2.7.1、torchvision 0.22.1、datasets 4.8.5、

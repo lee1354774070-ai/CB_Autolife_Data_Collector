@@ -20,6 +20,8 @@ python3 scripts/deploy_collector.py --shell
 
 **GPU JPEG 不用另开终端安装。** 对有 NVIDIA 显卡的机器人，向导实测 nvJPEG 像素，能用就复用；需要修复时在最终确认后准备独立 GPU 环境。不改原厂环境、不装驱动，也不用 CPU 回退来冒充 GPU 成功。即使未检测到显卡也要强制要求 GPU，可用 `python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell`。[GPU 修复与失败处理](docs/NEW_ROBOT_DEPLOYMENT_zh.md#gpu-repair)。
 
+缺少 Torch 包时，原命令会[在机器人上自动比较官方源和南京大学镜像的实际下载速度](docs/ENVIRONMENT_SETUP_zh.md#torch-downloads)，不用输入国家或镜像。离线部署不测速。
+
 显式指定 `--mode upgrade` 时提示 `(keep/main/other/exit) [keep]`。切换验证通过后，只删**机器人本地的原分支名**，原提交仍可找回。见[老机升级与分支选择](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot)。
 
 部署成功后会自动只读检查遥操输入，不用戴头显或移动机器人。已安装的机器人也可在电脑端运行 `python3 scripts/deploy_collector.py --check-teleop` 单独重测。`NOT VERIFIED` 不等于安装失败；普通数采仍是终端按 Enter 开始。

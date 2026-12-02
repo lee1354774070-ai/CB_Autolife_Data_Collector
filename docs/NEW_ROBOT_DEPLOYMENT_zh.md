@@ -60,7 +60,7 @@ python3 scripts/deploy_collector.py --shell
 | 手动选目录 | 输入 `local` 表示本地主目录下的 `collector_data`，也可填机器人上的绝对路径。只有已确认用途的盘才选编号。即使只有一个可写挂载，也不会自动选作数据盘。`r` 重扫，`shell` 可当场查看、输入 `exit` 返回，`q` 取消。原厂配置目录及其挂载别名不可选。 |
 | 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新输入地址并核验新目标；`edit` → `settings` 修改当前机器的设置并重新预览。`exit` 在登记密钥和安装前取消。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
-| 预览中的 `Package access` | `SITE`：确认后允许获取缺少的 Conda/pip 包，Conda 会在同一次克隆中复用缓存。`OFFLINE`：只用本地包，不会联网重试。没有第二次补包提问。 |
+| 预览中的 `Package access` | `SITE`：确认后允许下载缺包。机器人[自动为 Torch 选择官方或南大镜像](ENVIRONMENT_SETUP_zh.md#torch-downloads)，Conda 仍用原有源。`OFFLINE`：只用本地包，不测速、不联网重试。没有第二次补包提问。 |
 | `COLLECTOR DEPLOYMENT SUCCESSFUL` | 环境和 LeRobot 合成数据读写通过，并已确认机器人启用的提交。只读遥操检查单独报告；带 `--shell` 时随后进入机器人终端，接着做[部署后验收](#after-install)。 |
 | `COLLECTOR DEPLOYMENT FAILED` | 先看失败步骤 `Step:` 和原因 `Reason:`，再决定是否重试。若安装中途断连，远端结果尚未确认，先核实。主动在确认处选 `exit` 只显示 `Cancelled`。 |
 

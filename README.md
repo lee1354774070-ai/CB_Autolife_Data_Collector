@@ -19,6 +19,8 @@ Already cloned? Run `git pull --ff-only` inside your checkout. At `Enter your ro
 
 **GPU JPEG needs no separate installation command.** On a compatible NVIDIA robot the wizard tests actual nvJPEG pixels, reuses a working recorder, or prepares a separate GPU environment after the final confirmation. It never patches the factory environment, installs a driver or silently switches a required GPU decoder to CPU. To require a GPU even when detection finds none: `python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell`. [GPU repair and recovery](docs/NEW_ROBOT_DEPLOYMENT.md#gpu-repair).
 
+When Torch wheels are missing, the same command [compares official and Nanjing University downloads on the robot](docs/ENVIRONMENT_SETUP.md#torch-downloads). No country or mirror input is needed. Offline installs do not run a speed test.
+
 With explicit `--mode upgrade`, the prompt is `(keep/main/other/exit) [keep]`. A verified switch removes only the former **robot-local** branch name; the commit remains recoverable. [Branch selection and checks](docs/NEW_ROBOT_DEPLOYMENT.md#existing-robot).
 
 | Situation | Workstation command from this repository |

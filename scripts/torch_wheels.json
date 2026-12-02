@@ -1,0 +1,34 @@
+{
+  "platform": "CPython 3.12, Linux x86_64; SHA-256 fragments from the official PyTorch wheel indices and CUDA dependency pins from the torch wheel METADATA.",
+  "routes": {
+    "cpu": ["https://download-r2.pytorch.org/whl/cpu/","https://mirrors.nju.edu.cn/pytorch/whl/cpu/"],
+    "cu126": ["https://download-r2.pytorch.org/whl/cu126/","https://mirrors.nju.edu.cn/pytorch/whl/cu126/"],
+    "nvidia": ["https://pypi.nvidia.com/{name}/","https://mirrors.nju.edu.cn/pytorch/{name}/"],
+    "triton": ["https://download-r2.pytorch.org/whl/","https://mirror.nju.edu.cn/pypi/web/packages/24/5f/950fb373bf9c01ad4eb5a8cd5eaf32cdf9e238c02f9293557a2129b9c4ac/"]
+  },
+  "cpu": [
+    ["torch-2.7.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",175833687,"8f8b3cfc53010a4b4a3c7ecb88c212e9decc4f5eeb6af75c3c803937d2d60947","cpu"],
+    ["torchvision-0.22.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",2016876,"b5fa7044bd82c6358e8229351c98070cf3a7bf4a6e89ea46352ae6c65745ef94","cpu"],
+    ["torchaudio-2.7.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",1796388,"65bf843345ae05629b7f71609bab0808004dabfce6cf48ea508a5d4f5419ca74","cpu"]
+  ],
+  "cu126": [
+    ["torch-2.7.1+cu126-cp312-cp312-manylinux_2_28_x86_64.whl",821992268,"63bce0590bc540fc16139e2be0177847585182b8c5e68d7f9213789d1d96c978","cu126"],
+    ["torchvision-0.22.1+cu126-cp312-cp312-manylinux_2_28_x86_64.whl",7485993,"d6f17966552bb117d931db49bf49f19d2488631ff4c0b68a5215dd8739507b2e","cu126"],
+    ["torchaudio-2.7.1+cu126-cp312-cp312-manylinux_2_28_x86_64.whl",3454748,"560692b35b4c0325b4b11e793574e04565769f462a9146ad254d6d0411b8c7f4","cu126"],
+    ["nvidia_cuda_nvrtc_cu12-12.6.77-py3-none-manylinux2014_x86_64.whl",23650380,"35b0cc6ee3a9636d5409133e79273ce1f3fd087abb0532d2d2e8fff1fe9efc53","nvidia"],
+    ["nvidia_cuda_runtime_cu12-12.6.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",897690,"ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7","nvidia"],
+    ["nvidia_cuda_cupti_cu12-12.6.80-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",8917980,"6768bad6cab4f19e8292125e5f1ac8aa7d1718704012a0e3272a6f61c4bce132","nvidia"],
+    ["nvidia_cudnn_cu12-9.5.1.17-py3-none-manylinux_2_28_x86_64.whl",570988386,"30ac3869f6db17d170e0e556dd6cc5eee02647abc31ca856634d5a40f82c15b2","nvidia"],
+    ["nvidia_cublas_cu12-12.6.4.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",393138322,"08ed2686e9875d01b58e3cb379c6896df8e76c75e0d4a7f7dace3d7b6d9ef8eb","nvidia"],
+    ["nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",200221632,"ccba62eb9cef5559abd5e0d54ceed2d9934030f51163df018532142a8ec533e5","nvidia"],
+    ["nvidia_curand_cu12-10.3.7.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",56279010,"a42cd1344297f70b9e39a1e4f467a4e1c10f1da54ff7a85c12197f6c652c8bdf","nvidia"],
+    ["nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",158229790,"e9e49843a7707e42022babb9bcfa33c29857a93b88020c4e4434656a655b698c","nvidia"],
+    ["nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",216561367,"7556d9eca156e18184b94947ade0fba5bb47d69cec46bf8660fd2c71a4b48b73","nvidia"],
+    ["nvidia_cusparselt_cu12-0.6.3-py3-none-manylinux2014_x86_64.whl",156785796,"e5c8a26c36445dd2e6812f1177978a24e2d37cacce7e090f297a688d1ec44f46","nvidia"],
+    ["nvidia_nccl_cu12-2.26.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",201319755,"694cf3879a206553cc9d7dbda76b13efaf610fdb70a50cba303de1b0d1530ac6","nvidia"],
+    ["nvidia_nvtx_cu12-12.6.77-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",89276,"b90bed3df379fa79afbd21be8e04a0314336b8ae16768b58f2d34cb1d04cd7d2","nvidia"],
+    ["nvidia_nvjitlink_cu12-12.6.85-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",19744971,"eedc36df9e88b682efe4309aa16b5b4e78c2407eac59e8c10a6a47535164369a","nvidia"],
+    ["nvidia_cufile_cu12-1.11.1.6-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",1142103,"cc23469d1c7e52ce6c1d55253273d32c565dd22068647f3aa59b3c6b005bf159","nvidia"],
+    ["triton-3.3.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",155669138,"9999e83aba21e1a78c1f36f21bce621b77bcaa530277a50484a7cb4a822f6e43","triton"]
+  ]
+}

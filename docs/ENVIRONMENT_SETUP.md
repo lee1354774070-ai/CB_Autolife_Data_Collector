@@ -52,6 +52,15 @@ The script does not install Conda, ROS, SDKs, NVIDIA drivers, factory teleop or
 DAgger dependencies. It does not change system packages, restart services,
 read hardware cameras, publish motion commands or edit shell startup files.
 
+<a id="torch-downloads"></a>
+## Automatic Torch downloads
+
+Use the usual deployment command. After you confirm online package access, the **robot**, not the workstation, checks which CPU or CUDA wheels are missing. It samples at most 512 KiB of the same real wheel over HTTPS on both routes. It prefers official unless [Nanjing University (NJU)](https://help.mirrors.nju.edu.cn/pytorch/) is more than 25% faster or only NJU responds. If neither sample is usable, it tries official first. The terminal reports `Torch download route:` and both sample rates. No country, ping or public IP lookup is required.
+
+- Only missing Torch, torchvision, optional torchaudio and pinned CUDA libraries/Triton are fetched. Triton's NJU PyTorch index points overseas, so the domestic route uses the identical file on [NJU PyPI](https://help.mirror.nju.edu.cn/pypi/?mirror=NJU).
+- Wheels are staged on the Conda volume and checked against the [release's upstream SHA-256 and size](../scripts/torch_wheels.json) before pip runs. A timeout, missing file or truncated transfer can retry that wheel on the other route. A hash mismatch stops installation. Global pip configuration and Conda channels are unchanged.
+- No speed tests for `--check`, `--dry-run`, offline/no-index installs or a fully satisfied Torch stack. Other Collector packages still follow site configuration. An installation already running does not switch routes mid-flight; do not start a second installer alongside it.
+
 ## Packages and checks
 
 Pinned capture baseline: LeRobot 0.6.0, torch 2.7.1, torchvision 0.22.1,
