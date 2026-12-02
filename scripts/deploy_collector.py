@@ -18,11 +18,17 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from .deploy_git import branch_refs, can_advance, has_entrypoints
+else:
+    from deploy_git import branch_refs, can_advance, has_entrypoints
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
 STORAGE_POLICY = ROOT / "recording_paths.py"
 ENV_STATE = WORKER.with_name("deploy_env_state.py")
+GIT_HELPERS = WORKER.with_name("deploy_git.py")
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
 
 
@@ -181,11 +187,11 @@ class Connection:
                     self.worker("unstage", payload)
                 except (OSError, RuntimeError) as exc:
                     print(f"Bundle cleanup not confirmed: {exc}", file=sys.stderr)
-        bootstrap = ("import sys, types\nfor name in ('recording_paths','deploy_env_state'):\n"
+        bootstrap = ("import sys, types\nfor name in ('recording_paths','deploy_env_state','deploy_git'):\n"
                      " m = sys.modules[name] = types.ModuleType(name)\n"
                      " exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
         program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, STORAGE_POLICY.read_text(),
-                              ENV_STATE.read_text(), WORKER.read_text(), phase, json.dumps(req)])
+                              ENV_STATE.read_text(), GIT_HELPERS.read_text(), WORKER.read_text(), phase, json.dumps(req)])
         interactive = phase == "apply"
         live_output = phase in ("enroll", "apply", "stage", "unstage", "teleop")
         result = checked(self.session() + ["-tt" if interactive else "-T", self.host, program],
@@ -274,7 +280,7 @@ def snapshot(root):
         raise ValueError("Run this tool from a standalone Collector Git checkout.")
     sha = checked(["git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}"], capture=True)
     dirty = checked(["git", "--no-optional-locks", "-C", root, "status", "--porcelain"], capture=True)
-    print(f"Source: {root}\nCommitted HEAD: {sha}", flush=True)
+    print(f"Workstation checkout: {root}\nWorkstation HEAD: {sha}", flush=True)
     if dirty:
         print("Uncommitted paths excluded from the release:\n" + dirty, flush=True)
     return sha
@@ -472,7 +478,8 @@ def settings(conn, req, host, advanced):
 def arguments(argv=None):
     p = argparse.ArgumentParser(description="Install, upgrade or reconnect in one workstation terminal.",
                                 epilog="Only native SSH prompts for passwords; they are not stored.")
-    p.add_argument("--mode", choices=("install", "upgrade", "connect"), help="Install, upgrade or access only; default: detect")
+    p.add_argument("--mode", choices=("install", "upgrade", "connect"),
+                   help="Install, upgrade (keep or switch robot branch), or access only; default: detect")
     p.add_argument("--host", help="Robot IP address or DNS name; optionally [user@]host[:port]")
     p.add_argument("--robot-id", help="Optional explicit chassis ID to verify")
     p.add_argument("--user", help="Login (ubuntu)")
@@ -498,9 +505,63 @@ def arguments(argv=None):
     return args
 
 
+def choose_upgrade_branch(old, robot_heads, workstation_head):
+    """Resolve an exact source ref without switching either checkout during planning."""
+    current = old["branch"]
+    refs = branch_refs(ROOT, include_origin=True)
+    valid = {sha for sha in {v[1] for v in refs.values()} if has_entrypoints(ROOT, sha)}
+    sources = {name: pair for name, pair in refs.items() if pair[1] in valid}
+    targets = sorted(sources.keys() | robot_heads.keys())
+    if current and robot_heads.get(current) != old["sha"]:
+        raise ValueError("Robot branch changed during inspection; review a new plan.")
+    print(f"Current robot branch: {current or '(detached)'} at {old['sha']}")
+    while True:
+        action = choice("Upgrade branch: keep current, switch to main, choose another, or exit",
+                        ("keep", "main", "other", "exit"), "keep")
+        if action == "exit":
+            return None
+        branch = current if action == "keep" else "main"
+        if action == "other":
+            print("Available branches (robot destination; workstation source):")
+            numbers = {str(i): name for i, name in enumerate(targets, 1)}
+            for i, name in numbers.items():
+                location = "current" if name == current else "on robot" if name in robot_heads else "new on robot"
+                source_ref = sources[name][0] if name in sources else "explicit workstation source required"
+                print(f"  {i}. {name}  [{location}; {source_ref}]")
+            omitted = sorted(refs.keys() - sources.keys())
+            if omitted:
+                print("Unavailable workstation sources (missing Collector deployment files):", ", ".join(omitted))
+            pick = ask("Target branch number or name (Enter to go back)", "")
+            if not pick:
+                continue
+            branch = numbers.get(pick, pick)
+        if branch and branch not in targets:
+            print("No such branch on the robot or workstation. Fetch missing branches on the workstation first.")
+            continue
+        base = robot_heads.get(branch) if branch else old["sha"]
+        # Detached keep retains the original workstation-HEAD deployment behavior.
+        source = sources.get(branch) if branch else ("HEAD", workstation_head)
+        if not branch and workstation_head not in valid and not has_entrypoints(ROOT, workstation_head):
+            source = None
+        if source is None or not can_advance(ROOT, base, source[1]):
+            if source is None:
+                print(f"No deployable workstation source for {branch or '(detached)'}; no replacement was selected.")
+            else:
+                print(f"{source[0]} cannot fast-forward {branch or '(detached)'} at {base}.")
+            print("Available workstation sources:", ", ".join(sorted(sources)))
+            name = ask("Explicit source for this destination (Enter to go back)", "")
+            if not name:
+                continue
+            source = sources.get(name)
+            if source is None or not can_advance(ROOT, base, source[1]):
+                print("Unknown source or not a fast-forward. No branch was changed.")
+                continue
+        return branch, source[0], source[1], base
+
+
 def install_or_upgrade(conn, req, who, tmp, args, progress):
     progress.step = "Inspect workstation revision and robot installation"
-    sha = req["sha"] = snapshot(ROOT)
+    head = req["sha"] = snapshot(ROOT)
     while True:
         found = conn.worker("inspect", req)
         if not found.get("needs_conda"):
@@ -516,22 +577,39 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
     old = found["code"]
     if req["mode"] == "upgrade" and not old:
         raise ValueError("No existing checkout; select install.")
-    if old and old["sha"] != sha:
-        if req["mode"] != "upgrade" or subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", old["sha"], sha]).returncode:
-            raise ValueError("Only clean fast-forward upgrades; inspect divergence or select upgrade.")
+    upgrade = req["mode"] == "upgrade"
+    if old and not upgrade and old["sha"] != head:
+        raise ValueError("Different version already installed. Select upgrade.")
     progress.step = "Prepare and verify the deployment plan"
     advanced = args.advanced
     while True:
+        branch, ref, sha = (old["branch"] if old else "main"), "HEAD", head
+        if upgrade:
+            chosen = choose_upgrade_branch(old, found["branches"], head)
+            if chosen is None:
+                print("Cancelled; no key enrolled or deployment applied.")
+                return "exit"
+            branch, ref, sha, base = chosen
+            req.update(target_branch=branch, source_ref=ref, sha=sha)
         settings(conn, req, found, advanced)
         approved = conn.worker("plan", req)
+        if upgrade and (approved["old"] != old or approved["release"]["base"] != base):
+            raise ValueError("Robot checkout or destination tip changed since selection; review a new plan.")
         m = approved["storage"]["mount"]
         print(f"\nPlan: {req['mode']}  {who['host']}/{who['robot_id']}  {req['model']}  ROS_DOMAIN_ID={req['domain']}"
-              f"\nRelease: {old['sha'] if old else '(new)'} -> {sha}\nCheckout: {approved['dest']}"
+              f"\nRelease: {old['sha'] if old else '(new)'} -> {sha}\nWorkstation source: {ref}"
+              f"\nRobot branch: {(old['branch'] or '(detached)') if old else '(new)'} -> {branch or '(detached)'}"
+              f"\nCheckout: {approved['dest']}"
               f"\nData: {req['data']} ({m['target']} | {m['source']} | {m['fstype']}); create={req['create_data']}"
               f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={req['backend']}"
               f"\nClone: {req['clone'] or '-'}   Helper: {req['helper'] or '-'}"
               f"\nCamera: {req['camera']}; SDK check={approved['sdk']}"
               "\nNo services, controllers or recordings will be started.", flush=True)
+        if upgrade:
+            print(f"Destination tip: {base or '(new branch)'} -> {sha}")
+            if old["branch"] and branch != old["branch"]:
+                print(f"After verification: DELETE robot-local branch '{old['branch']}'. "
+                      "Its commit remains recoverable; workstation and GitHub branches are unchanged.")
         if approved["package_access"]:
             print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
                   if approved["package_access"] == "offline" else
@@ -545,9 +623,9 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         advanced = True
     progress.step = "Package the confirmed Git revision"
     bundle = Path(tmp)/"release.bundle"
-    checked(["git", "-C", ROOT, "bundle", "create", str(bundle), "HEAD"])
-    if checked(["git", "bundle", "list-heads", str(bundle), "HEAD"], capture=True).split()[0] != sha:
-        raise ValueError("Local revision changed; review a new plan.")
+    checked(["git", "-C", ROOT, "bundle", "create", str(bundle), ref])
+    if checked(["git", "bundle", "list-heads", str(bundle)], capture=True) != f"{sha} {ref}":
+        raise ValueError("Workstation source ref changed; review a new plan.")
     progress.step = "Verify independent SSH key access"
     authorize_key(conn, req, approved)
     progress.step = "Transfer, install and verify the release"
@@ -563,7 +641,7 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         print(f"Teleop inputs: NOT VERIFIED ({exc}). Deployment remains verified; rerun --check-teleop separately.")
     finally:
         banner("COLLECTOR DEPLOYMENT SUCCESSFUL", f"Robot: {who['host']} (ID {who['robot_id']})",
-               f"Verified release: {sha}", f"Checkout: {approved['dest']}")
+               f"Robot branch: {branch or '(detached)'}", f"Verified release: {sha}", f"Checkout: {approved['dest']}")
     return "yes"
 
 
@@ -628,7 +706,7 @@ def main(argv=None, *, progress=None):
         if args.check_teleop:
             print("OFFLINE PLAN ONLY: SSH -> verify target -> observe live state, targets and buttons. No SSH or writes.")
         else:
-            print("OFFLINE PLAN ONLY: SSH -> identity -> discover settings/storage -> confirm -> verify independent key login"
+            print("OFFLINE PLAN ONLY: SSH -> identity -> choose branch on upgrade -> discover settings/storage -> confirm -> verify independent key login"
                   " -> stage committed revision -> synthetic checks -> activate -> passive teleop check. connect = access only. No SSH or writes.")
         return
     if not sys.stdin.isatty():

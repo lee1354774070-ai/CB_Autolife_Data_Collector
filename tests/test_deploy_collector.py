@@ -83,16 +83,156 @@ class ReleaseTests(unittest.TestCase):
                 'commit', '-qm', label)
         return command('git', '-C', self.src, 'rev-parse', 'HEAD')
 
-    def bundle(self):
+    def bundle(self, ref='HEAD'):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             file = Path(tmp) / 'release.bundle'
-            command('git', '-C', self.src, 'bundle', 'create', file, 'HEAD')
+            command('git', '-C', self.src, 'bundle', 'create', file, ref)
             return io.BytesIO(file.read_bytes())
 
     def apply(self, req=None):
         req = req or self.req
         with redirect_stdout(io.StringIO()):
-            target.apply_release(req, target.plan(req), self.bundle())
+            target.apply_release(req, target.plan(req), self.bundle(req.get('source_ref', 'HEAD')))
+
+    def branch_request(self, answers, log=None):
+        old = target.checkout(self.dest)
+        branches = {k:v[1] for k,v in target.branch_refs(self.dest).items()}
+        with patch.object(wizard,'ROOT',self.src), patch('builtins.input',side_effect=answers), redirect_stdout(log or io.StringIO()):
+            choice = wizard.choose_upgrade_branch(old, branches, command('git','-C',self.src,'rev-parse','HEAD'))
+        if choice is not None:
+            branch, ref, sha, _ = choice
+            return dict(self.req,mode='upgrade',target_branch=branch,source_ref=ref,sha=sha)
+
+    def test_343_switch_to_main_removes_only_previous_local_name_and_uses_named_source(self):
+        self.apply()
+        original_site = self.config.read_bytes()
+        field = 'collector/s3-camera-640'
+        command('git','-C',self.dest,'switch','-c',field)
+        command('git','-C',self.dest,'-c','user.name=Operator','-c','user.email=t@local.invalid',
+                'commit','--allow-empty','-m','field calibration')
+        private = target.checkout(self.dest)['sha']
+        command('git','-C',self.dest,'branch','another-site',self.sha)
+        command('git','-C',self.dest,'update-ref','refs/remotes/origin/'+field,private)
+        newer = self.commit('published main')
+        command('git','-C',self.src,'switch','-c','desktop-experiment')
+        desktop = self.commit('must not be deployed')
+        # No matching field source. Even an explicit main cannot FF the private
+        # field branch. Switching to main instead retires its name, not its commit.
+        req = self.branch_request(['keep','main','main'])
+        self.assertEqual((req['source_ref'],req['sha']), ('refs/heads/main',newer))
+        self.apply(req)
+        self.assertEqual(target.checkout(self.dest), dict(branch='main',sha=newer))
+        self.assertEqual(set(target.branch_refs(self.dest)), {'main','another-site'})
+        self.assertEqual(command('git','-C',self.dest,'rev-parse','refs/remotes/origin/'+field),private)
+        self.assertEqual(command('git','-C',self.dest,'rev-parse','refs/collector/rollback/'+private), private)
+        self.assertEqual(target.checkout(self.src), dict(branch='desktop-experiment',sha=desktop))
+        self.assertEqual(self.config.read_bytes(), original_site)
+        self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+
+    def test_keep_robot_only_branch_requires_explicit_source_and_preserves_main(self):
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field-only')
+        newer = self.commit('next main')
+        self.assertIsNone(self.branch_request(['keep','','exit']))
+        self.assertEqual(target.checkout(self.dest), dict(branch='field-only',sha=self.sha))
+        self.apply(self.branch_request(['','main']))
+        self.assertEqual(target.checkout(self.dest), dict(branch='field-only',sha=newer))
+        self.assertEqual(command('git','-C',self.dest,'rev-parse','main'), self.sha)
+
+    def test_other_creates_branch_at_same_sha_then_keeps_using_cached_origin(self):
+        self.apply()
+        ref = 'refs/remotes/origin/camera/test'
+        command('git','-C',self.src,'update-ref',ref,self.sha)
+        log = io.StringIO()
+        self.apply(self.branch_request(['other','1'],log))
+        self.assertIn(f'1. camera/test  [new on robot; {ref}]',log.getvalue())
+        self.assertIn('2. main  [current; refs/heads/main]',log.getvalue())
+        self.assertEqual(target.checkout(self.dest), dict(branch='camera/test',sha=self.sha))
+        sibling = self.commit('camera candidate')
+        command('git','-C',self.src,'update-ref',ref,sibling)
+        self.commit('unrelated workstation HEAD')
+        req = self.branch_request(['keep'])
+        self.assertEqual(req['source_ref'], ref)
+        self.apply(req)
+        self.assertEqual(target.checkout(self.dest), dict(branch='camera/test',sha=sibling))
+        self.assertEqual(set(target.branch_refs(self.dest)), {'camera/test'})
+        self.assertEqual(target.branch_refs(self.src)['main'][1],target.checkout(self.src)['sha'])
+
+    def test_changed_previous_branch_not_deleted_after_switch(self):
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field')
+        newer = self.commit('main updated')
+        req = self.branch_request(['other','main'])
+        prune = target.remove_previous_branch
+        def operator_commit(repo, old, current):
+            command('git','-C',repo,'update-ref','refs/heads/field',newer,self.sha)
+            prune(repo,old,current)
+        with patch.object(target,'remove_previous_branch',side_effect=operator_commit), \
+             self.assertRaisesRegex(ValueError,'cleanup did not finish: Previous robot branch changed'):
+            self.apply(req)
+        self.assertEqual(target.checkout(self.dest),dict(branch='main',sha=newer))
+        self.assertEqual(target.branch_refs(self.dest)['field'][1],newer)
+        self.assertEqual(self.good_data.read_bytes(),b'never touch recorded data')
+
+    def test_other_reports_unsupported_source_and_excludes_it_from_numbered_choices(self):
+        self.apply()
+        command('git','-C',self.src,'switch','-c','legacy')
+        (self.src/'scripts/setup_collector_env.py').unlink()
+        self.commit('old layout')
+        command('git','-C',self.src,'switch','main')
+        log = io.StringIO()
+        self.assertIsNone(self.branch_request(['other','legacy','exit'],log))
+        self.assertIn('1. main  [current;',log.getvalue())
+        self.assertNotRegex(log.getvalue(),r'\d+\. legacy ')
+        self.assertIn('Unavailable workstation sources (missing Collector deployment files): legacy',log.getvalue())
+        self.assertEqual(set(target.branch_refs(self.dest)),{'main'})
+
+    def test_prune_refuses_old_branch_in_use_or_missing_recovery_point(self):
+        self.apply()
+        old = dict(branch='field',sha=self.sha)
+        command('git','-C',self.dest,'worktree','add','-b','field',self.root/'second',self.sha)
+        current = target.checkout(self.dest)
+        with self.assertRaisesRegex(ValueError,'another worktree'):
+            target.remove_previous_branch(self.dest,old,current)
+        command('git','-C',self.dest,'worktree','remove',self.root/'second')
+        with self.assertRaises(subprocess.CalledProcessError):
+            target.remove_previous_branch(self.dest,old,current)
+        self.assertIn('field',target.branch_refs(self.dest))
+
+    def test_changed_destination_occupied_worktree_and_invalid_refs_do_not_activate(self):
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field')
+        newer = self.commit('next main')
+        req = self.branch_request(['main'])
+        plan = target.plan(req)
+        # Destination disappears without changing the current checkout.
+        command('git','-C',self.dest,'branch','-d','main')
+        with self.assertRaisesRegex(ValueError,'changed since confirmation'):
+            target.apply_release(req,plan,self.bundle(req['source_ref']))
+        command('git','-C',self.dest,'worktree','add','-b','main',self.root/'other worktree',self.sha)
+        with self.assertRaisesRegex(ValueError,'another worktree'):
+            target.plan(req)
+        for branch in ('--detach','@{-1}','a..b','HEAD','main:other'):
+            with self.subTest(branch=branch), self.assertRaisesRegex(ValueError,'branch name'):
+                target.plan(dict(req,target_branch=branch))
+        with self.assertRaisesRegex(ValueError,'bundle source'):
+            target.plan(dict(req,source_ref='refs/tags/not-a-branch'))
+        self.assertEqual(target.checkout(self.dest), dict(branch='field',sha=self.sha))
+        self.assertNotEqual(newer,self.sha)
+
+    def test_switch_refuses_to_clobber_ignored_file_and_restores_original_branch(self):
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field')
+        (self.dest/'.git/info').mkdir(exist_ok=True)
+        (self.dest/'.git/info/exclude').write_text('operator.txt\n')
+        (self.dest/'operator.txt').write_text('do not overwrite')
+        (self.src/'operator.txt').write_text('incoming')
+        self.commit('adds colliding file')
+        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+            self.apply(self.branch_request(['main']))
+        self.assertEqual(target.checkout(self.dest), dict(branch='field',sha=self.sha))
+        self.assertEqual(command('git','-C',self.dest,'rev-parse','main'), self.sha)
+        self.assertEqual((self.dest/'operator.txt').read_text(),'do not overwrite')
 
     def test_install_upgrade_preserve_local_site_then_verify_pinned_rerun(self):
         self.apply()
@@ -141,14 +281,14 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'site.env differs'):
             target.plan(dict(self.req,mode='upgrade',model='s2'))
         req = dict(self.req,mode='upgrade',sha=newer)
-        with patch.object(target, 'qualify') as check, self.assertRaisesRegex(ValueError,'Bundle HEAD'):
+        with patch.object(target, 'qualify') as check, self.assertRaisesRegex(ValueError,'Bundle ref'):
             command('git','-C',self.src,'switch','--detach',self.sha)
             self.apply(req)
         check.assert_not_called()
         alt = self.commit('diverged local')
         command('git','-C',self.src,'switch','main'); self.apply(req)
         command('git','-C',self.src,'switch','--detach',alt)
-        with patch.object(target,'qualify') as check, self.assertRaises(subprocess.CalledProcessError):
+        with patch.object(target,'qualify') as check, self.assertRaisesRegex(ValueError,'fast-forward'):
             self.apply(dict(req,sha=alt))
         check.assert_not_called(); self.assertEqual(target.checkout(self.dest)['sha'],newer)
 
@@ -225,7 +365,7 @@ class ReleaseTests(unittest.TestCase):
             if stage == 'presence': return self.dest.exists()
             if stage == 'inspect':
                 return dict(target.inspect_host(payload), factory={'ROBOT_TYPE':'autolife_s3','ROS_DOMAIN_ID':'13'},
-                            interpreters=[])
+                            interpreters=[], branches={k:v[1] for k,v in target.branch_refs(self.dest).items()} if self.dest.exists() else {})
             if stage == 'storage':
                 try:
                     return {'disk':target.storage(payload['path'], self.home, allow_create=payload['create'],
@@ -250,6 +390,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(prompt, "Enter your robot's IP address: ")
                 return 'demo@example.invalid:2222'
             if 'Existing deployment' in prompt: return 'upgrade'
+            if 'Upgrade branch:' in prompt: return 'main'
             if 'Data parent' in prompt: return str(self.data)
             if 'Accept local storage' in prompt: return 'local'
             if 'Is this the target robot?' in prompt: return '' if len(sessions) == 1 else 'YES'
@@ -262,14 +403,19 @@ class ReleaseTests(unittest.TestCase):
              patch.object(wizard.Connection,'worker',transport), patch.object(wizard.Connection,'prove_key',side_effect=[False,True,True]) as proof, \
              patch('builtins.input',side_effect=answers), patch.object(sys.stdin,'isatty',return_value=True), \
              redirect_stdout(io.StringIO()) as log:
-            for _ in range(2):
-                wizard.main(['--identity',str(key),'--conda',str(self.conda)])
+            argv = ['--identity',str(key),'--conda',str(self.conda)]
+            wizard.main(argv)
+            command('git','-C',self.dest,'switch','-c','collector/s3-camera-640')
+            wizard.main(argv)
             self.assertEqual(proof.call_count,3)  # Fresh verification after enrollment; no re-enrollment on upgrade.
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
         self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
         self.assertEqual(log.getvalue().count('COLLECTOR DEPLOYMENT SUCCESSFUL'), 2)
         self.assertEqual(log.getvalue().count(f'Verified release: {self.sha}'), 2)
+        self.assertIn("After verification: DELETE robot-local branch 'collector/s3-camera-640'",log.getvalue())
+        self.assertIn('Robot branch: collector/s3-camera-640 -> main',log.getvalue())
+        self.assertEqual(set(target.branch_refs(self.dest)),{'main'})
         self.assertIn('Target robot: autolife-robot-999 (ID 999) at demo@example.invalid:2222', log.getvalue())
         self.assertNotRegex(log.getvalue() + '\n'.join(prompts), r'[\u3400-\u9fff]')
         self.assertFalse(any('Chassis model' in p or 'ROS domain' in p or 'Recorder environment name' in p for p in prompts))
@@ -640,9 +786,12 @@ class AuthenticationTests(unittest.TestCase):
             root = wizard.ROOT
             guide = (root/'docs'/f'NEW_ROBOT_DEPLOYMENT{suffix}.md').read_text()
             ref = (root/'docs'/f'PARAMETER_REFERENCE{suffix}.md').read_text()
-            for text in ('(yes/edit/exit) [yes]', 'COLLECTOR DEPLOYMENT SUCCESSFUL', 'COLLECTOR DEPLOYMENT FAILED'):
+            for text in ('(yes/edit/exit) [yes]', '(keep/main/other/exit) [keep]',
+                         'COLLECTOR DEPLOYMENT SUCCESSFUL', 'COLLECTOR DEPLOYMENT FAILED'):
                 self.assertIn(text, guide)
                 self.assertIn(text, (root/f'README{suffix}.md').read_text())
+            self.assertIn('keep/main/other/exit',ref)
+            self.assertIn('refs/collector/rollback/<old-sha>',guide)
             for anchor in ('wizard','new-robot','existing-robot','existing-access','after-install','live-input','stationary'):
                 self.assertIn(f'id="{anchor}"', guide)
             for opt in ('--mode','--host','--robot-id','--port','--user','--shell','--advanced','--identity',

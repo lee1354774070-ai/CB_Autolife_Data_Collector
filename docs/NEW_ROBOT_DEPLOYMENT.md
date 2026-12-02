@@ -37,7 +37,7 @@ git status --short --branch
 git pull --ff-only
 ```
 
-If the checkout has local changes or diverged, preserve and review them; do not reset it. The wizard lists uncommitted paths and transfers **only the displayed committed HEAD**. Choose one route:
+If your workstation checkout has local changes or has diverged, preserve and review them; do not reset it. The wizard excludes uncommitted files. New installs use the workstation's committed HEAD; upgrades transfer the exact source ref and commit shown in the preview. Choose one route:
 
 <a id="new-robot"></a>
 ## 2A. New robot: install
@@ -87,7 +87,22 @@ First let the operator finish the recording, background save and controller sess
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-Verify the old and new commit and the **original data path**. Upgrades do not relocate data or overwrite `site.env`. If a legacy install has no recorded data path, explicitly choose the old path to continue it, or `local` to start using home storage. If the old release relied on an implicit `nas14` path, set `OUTPUT_BASE_DIR` to that actual existing directory before resuming. The standard local `collector_data` directory can be recreated after approval; other missing configured volumes must be restored rather than invented. Active collection, dirty/divergent code, incomplete environment or a changed target blocks activation. Without `--mode`, an existing checkout defaults to `connect`; select `upgrade` to update.
+1. Enter the robot IP. Without an explicit `--mode`, select `upgrade` when asked; the default `connect` only opens access.
+2. At `(keep/main/other/exit) [keep]`, choose which **robot branch** to update:
+
+| Input | Result |
+|---|---|
+| Enter or `keep` | Stay on the current branch and fast-forward it. If already detached, stay detached and use the workstation's committed HEAD as the source. |
+| `main` | Switch to `main` and update it. After verification the **previous robot-local branch name is deleted**. |
+| `other` | Choose a number or name from the displayed branch list. Entries show the robot and workstation locations. Workstation sources missing the Collector deployment files are listed separately as unavailable. A new destination can be created. Switching away from `main` removes its robot-local name too. |
+| `exit` | Cancel without applying a release. |
+
+3. The source is the same-named **workstation local branch**, or its cached `origin` branch if there is no local one. To refresh remote branches first, run `git fetch origin` **on the workstation**; this does not advance existing local branches. If a field-only branch has no matching source, the wizard asks for an explicit source name. Enter goes back; no substitution or force update happens. The robot does not need GitHub access.
+4. Check `Workstation source`, `Robot branch`, `Destination tip`, and the **original data path** before answering `yes`. For example, on 343 choose `main` to see `collector/s3-camera-640 -> main`; choose `keep` to update the field branch instead. Only the destination must fast-forward. A divergent destination, a destination checked out in another worktree, local robot changes, an active recording, or a target changed after confirmation blocks activation.
+
+On a switch, the preview names the local branch to be removed. After the new branch and commit are verified, only that old robot-local name is removed; other robot branches, workstation branches and GitHub branches are untouched. The old commit remains accessible via the printed `refs/collector/rollback/<old-sha>`, not as a branch. If the previous branch has moved or is now in use, cleanup stops without deleting it; inspect the reported checkout before retrying.
+
+Upgrades do not relocate data or overwrite `site.env`. If a legacy install has no recorded data path, choose its original path to continue, or `local` for home storage. If the old release relied on an implicit `nas14` path, set `OUTPUT_BASE_DIR` to that actual existing directory before resuming. A missing standard local `collector_data` directory may be recreated after approval; restore any other missing configured volume first.
 
 <a id="existing-access"></a>
 ## 2C. New workstation or new network: access only
@@ -121,6 +136,7 @@ The wizard validates code and environment **before activating the revision**. It
 
 ```bash
 hostname
+git -C "$HOME/CB_Autolife_Data_Collector" branch --show-current
 git -C "$HOME/CB_Autolife_Data_Collector" rev-parse HEAD
 ```
 

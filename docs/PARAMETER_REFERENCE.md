@@ -190,7 +190,7 @@ The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses i
 |---|---|---|
 | `--check-teleop` | off | Standalone read-only input check; no installation, key enrollment, recording or motion. Does not require physical operation. |
 | `--teleop-seconds` | `5` | Observation window of 1–30 seconds after install/upgrade or with `--check-teleop`. SSH-only `connect` does not check ROS. |
-| `--mode` | detect | New robot: install. Existing checkout: choose `connect` (default; access only) or `upgrade` (clean fast-forward). |
+| `--mode` | detect | New robot: `install`. Existing robot: `connect` (default; SSH only) or `upgrade`. Upgrade prompts `keep/main/other/exit`; `other` lists numbered branches. Only fast-forward an existing destination; after a verified switch, remove the previous robot-local branch name. |
 | `--host` | ask for address | Reachable IP/DNS, optionally `[user@]host[:port]`; bracket IPv6 when specifying a port. |
 | `--robot-id` | hostname suffix; ask if absent | Optional physical ID to cross-check against the target. |
 | `--user`, `--port` | `ubuntu`, `22` | Optional non-root login and SSH port. Only OpenSSH prompts for the login password. |

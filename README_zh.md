@@ -18,6 +18,8 @@ python3 scripts/deploy_collector.py --shell
 
 已有电脑仓库先 `git pull --ff-only`。看到 `Enter your robot's IP address:` 时，只填机器人的 IP 即可，不用填帐号或端口；默认使用 `ubuntu` 和端口 `22`。不指定模式时，机器人标准目录已有 Collector 就会提示 `connect / upgrade`，**直接回车是仅连接**；标准目录不存在才进入新装预览。仅换电脑、IP 或网络，想确保绝不安装，可直接用 `--mode connect --shell`。
 
+升级时看到 `(keep/main/other/exit) [keep]`：回车更新机器人当前分支，`main` 切主分支，`other` 列出可选分支（输入编号或名称），`exit` 取消。切换验证通过后，只删**机器人本地的原分支名**，原提交仍可找回。见[老机升级与分支选择](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot)。
+
 部署成功后会自动只读检查遥操输入，不用戴头显或移动机器人。已安装的机器人也可在电脑端运行 `python3 scripts/deploy_collector.py --check-teleop` 单独重测。`NOT VERIFIED` 不等于安装失败；普通数采仍是终端按 Enter 开始。
 
 **首次部署中断了？** 在电脑端执行 `git pull --ff-only`，再运行原命令 `python3 scripts/deploy_collector.py --shell`。若 Conda 已完成克隆，向导会接着修复采集副本，包括 367 遇到的 TorchAudio 和 Streamlit/PyArrow 冲突，不用删除环境或数据。`Package access: SITE` 表示确认后复用缓存、缺包才下载；`OFFLINE` 表示绝不联网补包，不会先故意做一次失败的离线克隆。见[部署失败怎么恢复](docs/NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)。

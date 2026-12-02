@@ -37,7 +37,7 @@ git status --short --branch
 git pull --ff-only
 ```
 
-若有本地改动或提交分叉，保留并核对，不要 reset。向导列出不会上传的未提交文件，只传预览中显示的已提交 HEAD。以下三种情况选一种。
+若电脑仓库有本地改动或提交分叉，保留并核对，不要 reset。向导不上传未提交文件。新装使用电脑当前已提交的 HEAD；升级只传预览列出的来源分支及其提交。以下三种情况选一种。
 
 <a id="new-robot"></a>
 ## 2A. 新机器人：从头安装
@@ -87,7 +87,22 @@ python3 scripts/deploy_collector.py --shell
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-核对旧提交、新提交和**原来的数据路径**。升级不会搬动数据，也不覆盖 `site.env`。若老机器没有登记过数据目录，须明确选择原路径继续使用，或输入 `local` 改用本地目录。旧版若一直依赖隐式的 `nas14` 路径，要续录就显式将 `OUTPUT_BASE_DIR` 指向原来的实际目录。标准本地目录 `collector_data` 缺失可在确认后重建；其他已有站点挂载丢失，须恢复原路径，不会假建。正在采集、代码有改动或分叉、环境不完整、目标在确认后发生变化时均拒绝激活。未指定模式时，有安装默认 `connect`，要更新选 `upgrade`。
+1. 输入机器人 IP。若启动时没有指定 `--mode`，发现已有安装后选 `upgrade`；默认的 `connect` 只连接，不升级。
+2. 看到 `(keep/main/other/exit) [keep]` 时，选择要更新的**机器人分支**：
+
+| 输入 | 效果 |
+|---|---|
+| 回车或 `keep` | 保持当前分支，仅做快进更新。如果原本处于 detached HEAD，则保持该状态，以电脑当前已提交的 HEAD 为来源。 |
+| `main` | 切到并更新 `main`。验证成功后**删除机器人本地的原分支名**。 |
+| `other` | 输入编号或名称选择。列表标明机器人和电脑各有什么分支；缺少部署入口的电脑来源单独列为不可用。机器人上没有目标分支时会创建。从 `main` 切走也会删除机器人本地的 `main` 分支名。 |
+| `exit` | 取消，不应用升级。 |
+
+3. 来源优先用**电脑上的同名本地分支**，不存在才用电脑已缓存的同名 `origin` 分支。要刷新远程分支列表，先在**电脑上**执行 `git fetch origin`；这不会自动推进已有的本地分支。若现场分支只存在于机器人，向导会让你明确填写来源分支；不确定就回车返回菜单，不会悄悄改用 `main` 或强制覆盖。机器人不需要连 GitHub。
+4. 核对预览的 `Workstation source`（电脑来源）、`Robot branch`（机器人分支变化）、`Destination tip`（目标旧提交 → 新提交）和**原来的数据路径**，再输入 `yes`。例如 343 选 `main` 应显示 `collector/s3-camera-640 -> main`；要原地更新现场分支则选 `keep`。只要求**目标分支**能快进；目标已分叉、被另一工作树占用、机器人有未提交改动、正在采集，或确认后目标发生变化，都不会强行升级。
+
+切换时，预览会明确写出将删除哪个分支。新分支和提交验证成功后，只删除机器人本地的原分支名；机器人其他分支、电脑和 GitHub 的分支不动。原提交仍可通过终端打印的 `refs/collector/rollback/<old-sha>` 找回，不出现在分支列表。如果原分支在切换期间被更新或被其他工作树占用，脚本会保留它并报告清理失败；先检查当前检出状态再重试。
+
+升级不搬动数据，也不覆盖 `site.env`。若老机器未登记数据目录，要续录就选原路径，或输入 `local` 改用本地目录。旧版若依赖隐式的 `nas14` 路径，续录前显式将 `OUTPUT_BASE_DIR` 指向原来的实际目录。标准本地目录 `collector_data` 缺失可在确认后重建；其他已配置的挂载缺失时要先恢复。
 
 <a id="existing-access"></a>
 ## 2C. 已部署机器人：只换电脑或换网络
@@ -121,6 +136,7 @@ python3 scripts/deploy_collector.py --advanced --shell
 
 ```bash
 hostname
+git -C "$HOME/CB_Autolife_Data_Collector" branch --show-current
 git -C "$HOME/CB_Autolife_Data_Collector" rev-parse HEAD
 ```
 

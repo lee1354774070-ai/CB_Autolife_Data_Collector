@@ -22,8 +22,12 @@ import tempfile
 from recording_paths import guard_recording_paths, mounts
 if __package__:
     from .deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
+    from .deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
+                             remove_previous_branch, rollback_ref)
 else:
     from deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
+    from deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
+                            remove_previous_branch, rollback_ref)
 
 
 REPO = "CB_Autolife_Data_Collector"
@@ -40,15 +44,6 @@ FIELDS = {"ROBOT_ID", "ROBOT_TYPE", "ROS_DOMAIN_ID", "OUTPUT_BASE_DIR", "LEROBOT
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def output(*cmd):
-    return subprocess.check_output(cmd, text=True).strip()
-
-
-def git(repo, *args, capture=True):
-    cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "merge.autoStash=false", "-C", repo, *args]
-    return output(*cmd) if capture else subprocess.run(cmd, check=True)
 
 
 def idle(data=None):
@@ -87,7 +82,6 @@ def checkout(path):
     for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "BISECT_START", "sequencer", "index.lock"):
         require(not (path / ".git" / marker).exists(), f"Unfinished Git operation: {marker}")
     branch = git(path, "branch", "--show-current")
-    require(branch in ("", "main"), f"Refusing to update branch {branch!r}; only main or a pinned detached HEAD.")
     return {"sha": git(path, "rev-parse", "HEAD"), "branch": branch}
 
 
@@ -256,6 +250,8 @@ def disk_choices(home):
 
 def discover(req):
     host = inspect_host(req)
+    if req["mode"] == "upgrade" and host["code"]:
+        host["branches"] = {name: sha for name, (_, sha) in branch_refs(Path(host["home"]) / REPO).items()}
     base, saved = Path(host["base"]), host["site"]
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
     if req["mode"] == "install" and not host["code"] and host["site_digest"] is None:
@@ -275,17 +271,26 @@ def plan(req):
     host = inspect_host(req)
     require(req["mode"] in ("install", "upgrade") and re.fullmatch(r"[0-9a-f]{40}", req["sha"]), "Invalid deployment mode/revision.")
     old = host["code"]
+    dest = Path(host["home"]) / REPO
+    branch = req.get("target_branch", old["branch"] if old else "main")
+    source = req.get("source_ref", "HEAD")
+    check_source_ref(source)
     if req["mode"] == "install":
         require(not old or old["sha"] == req["sha"], "Different version already installed. Select upgrade.")
+        require(source == "HEAD" and branch == (old["branch"] if old else "main") and branch in ("main", ""),
+                "Select upgrade to choose an existing robot branch.")
     else:
         require(old, "Nothing installed at the standard path. Select install.")
+        require("target_branch" in req or old["branch"] in ("main", ""), "Select the robot branch to upgrade.")
+        if old["branch"] and old["branch"] != branch:
+            require(destination_tip(dest, old, old["branch"]) == old["sha"], "Original robot branch changed.")
+    release = dict(sha=req["sha"], ref=source, branch=branch, base=destination_tip(dest, old, branch))
     require(req["model"] in ("s2", "s3") and re.fullmatch(r"0|[1-9][0-9]*", req["domain"]) and
             int(req["domain"]) <= 232, "Invalid model or ROS domain.")
     name = req["env_name"]
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name), "Invalid Conda environment name.")
     require(req["backend"] in ("auto", "nvjpeg", "cpu") and req["camera"] in ("auto", "shm", "alshm", "ros"), "Unknown backend/source.")
     home, data = Path(host["home"]), absolute(req["data"])
-    dest = home / REPO
     saved_data = host["site"].get("OUTPUT_BASE_DIR")
     home_only = req.get("home_only") is True
     can_create = not saved_data or (home_only and saved_data == str(home / "collector_data"))
@@ -334,7 +339,7 @@ def plan(req):
         require(not differing, "site.env differs (" + ", ".join(differing) + "); not overwriting operator configuration.")
     use_sdk = req["camera"] == "alshm" or (req["camera"] == "auto" and (host["alshm"] or req.get("expect_sdk") is True))
     access = package_access(host["conda"]) if resume or not existing else None
-    return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old, package_access=access,
+    return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old, release=release, package_access=access,
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
                 storage=disk, resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if resume else None,
                 environment="resume" if resume else ("check" if existing else "create"))
@@ -365,17 +370,16 @@ def enroll(home, pub):
         os.fsync(fd)
 
 
-def check_candidate(repo, bundle, sha, old):
+def check_candidate(repo, bundle, release):
+    sha = release["sha"]
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main", "--template=")
-    git(repo, "fetch", "-q", "--no-tags", str(bundle), "HEAD")
-    require(git(repo, "rev-parse", "FETCH_HEAD") == sha, "Bundle HEAD does not match the confirmed revision.")
-    if old:
-        git(repo, "merge-base", "--is-ancestor", old["sha"], sha)
+    git(repo, "fetch", "-q", "--no-tags", str(bundle), release["ref"])
+    require(git(repo, "rev-parse", "FETCH_HEAD") == sha, "Bundle ref does not match the confirmed revision.")
+    require(can_advance(repo, release["base"], sha), "Target branch cannot fast-forward to the confirmed revision.")
+    require(has_entrypoints(repo, sha), "Not a supported Collector revision: missing deployment files.")
     git(repo, "checkout", "-q", "-B", "main", sha)
     git(repo, "remote", "add", "origin", ORIGIN)
-    require((repo / "scripts/setup_collector_env.py").is_file() and
-            (repo / "start_lerobot_official_collect.sh").is_file(), "Not a supported Collector revision.")
 
 
 def qualify(candidate, req, state):
@@ -455,6 +459,54 @@ def site_guard(path, values, digest):
             raise
 
 
+def activate_upgrade(dest, bundle, old, release, data):
+    """Leave the old branch intact until final verification. Only fast-forward an existing destination."""
+    branch, base, sha = release["branch"], release["base"], release["sha"]
+    switching = branch != old["branch"]
+    if not switching and sha == old["sha"]:
+        return
+
+    git(dest, "fetch", "-q", "--no-tags", str(bundle), release["ref"])
+    require(git(dest, "rev-parse", "FETCH_HEAD") == sha, "Transferred ref changed.")
+    rollback = rollback_ref(old["sha"])
+    if not git(dest, "for-each-ref", "--format=%(objectname)", rollback):
+        git(dest, "update-ref", rollback, old["sha"], "0"*40)
+    require(git(dest, "rev-parse", rollback) == old["sha"], "Rollback reference conflict.")
+    idle(data)
+    require(checkout(dest) == old and destination_tip(dest, old, branch) == base,
+            "Robot checkout or destination branch changed; not activating.")
+    switch = ("switch", "--no-guess", "--no-overwrite-ignore")
+    if switching and base is None:
+        # -c fails if another process created the branch; it never resets an existing ref.
+        git(dest, *switch, "--no-track", "-c", branch, sha)
+    else:
+        if switching:
+            git(dest, *switch, branch)
+        intermediate = {"branch": branch, "sha": base}
+        try:
+            idle(data)
+            require(checkout(dest) == intermediate and destination_tip(dest, intermediate, branch) == base,
+                    "Destination changed before fast-forward.")
+            if base != sha:
+                git(dest, "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", sha, capture=False)
+        except BaseException:
+            # A failed FF (e.g. an ignored file in its way) must not strand the
+            # robot on the intermediate branch. Do not undo concurrent operator changes.
+            if switching:
+                try:
+                    idle(data)
+                    require(checkout(dest) == intermediate, "Checkout no longer matches the intermediate state.")
+                    if old["branch"]:
+                        require(destination_tip(dest, intermediate, old["branch"]) == old["sha"], "Original branch changed.")
+                        git(dest, *switch, old["branch"])
+                    else:
+                        git(dest, *switch, "--detach", old["sha"])
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    print(f"Original checkout not restored; inspect {dest}: {exc}", file=sys.stderr)
+            raise
+    print("Previous commit retained at", rollback, flush=True)
+
+
 def apply_release(req, approved, stream):
     state = plan(req)
     require(state == approved, "Target changed since confirmation. Review a new plan.")
@@ -467,8 +519,9 @@ def apply_release(req, approved, stream):
         bundle, candidate, dest = Path(tmp) / "release.bundle", Path(tmp) / "candidate", Path(state["dest"])
         with bundle.open("xb") as out:
             shutil.copyfileobj(stream, out, length=1024*1024)
-        old, sha = state["old"], req["sha"]
-        check_candidate(candidate, bundle, sha, old)
+        old, release = state["old"], state["release"]
+        sha, branch = release["sha"], release["branch"]
+        check_candidate(candidate, bundle, release)
         disk = state["storage"]
         path = Path(disk["path"])
         idle(path)
@@ -498,25 +551,28 @@ def apply_release(req, approved, stream):
         print("Data directory ready:", path, flush=True)
         qualify(candidate, req, state)
         idle(path)
-        require(checkout(dest) == old, "Checkout changed during validation; not activating.")
+        require(checkout(dest) == old and destination_tip(dest, old, branch) == release["base"],
+                "Checkout or destination branch changed during validation; not activating.")
         require(path.is_dir() and storage(str(path), home, home_only=req.get("home_only", False)) == ready,
                 "Data mount changed during validation.")
         with site_guard(settings, state["settings"], state["site_digest"]):
             if old is None:
                 subprocess.run(["mv", "-nT", "--", candidate, dest], check=True)
                 require(not candidate.exists(), "A checkout appeared during deployment; not replacing it.")
-            elif old["sha"] != sha:
-                git(dest, "fetch", "-q", "--no-tags", str(bundle), "HEAD")
-                ref = "refs/collector/rollback/" + old["sha"]
-                if not git(dest, "for-each-ref", "--format=%(objectname)", ref):
-                    git(dest, "update-ref", ref, old["sha"], "0"*40)
-                require(git(dest, "rev-parse", ref) == old["sha"], "Rollback reference conflict.")
-                idle(Path(req["data"]))
-                require(checkout(dest) == old, "Checkout changed during the fetch; not advancing HEAD.")
-                git(dest, "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", sha, capture=False)
-                print("Previous commit retained at", ref, flush=True)
-        require(git(dest, "rev-parse", "HEAD") == sha, "Final commit verification failed; inspect the checkout.")
-        print(f"VERIFIED {state['host']}  {dest}  {sha}\nSite: {settings}\nPython: {state['settings']['LEROBOT_PY']}\n"
+            else:
+                activate_upgrade(dest, bundle, old, release, path)
+            require(git(dest, "rev-parse", "HEAD") == sha and git(dest, "branch", "--show-current") == branch,
+                    "Final branch or commit verification failed; inspect the checkout.")
+        if old and old["branch"] and old["branch"] != branch:
+            try:
+                idle(path)
+                current = {"branch": branch, "sha": sha}
+                require(checkout(dest) == current, "Final checkout changed before cleanup.")
+                remove_previous_branch(dest, old, current)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                raise ValueError(f"Switch verified, but old branch cleanup did not finish: {exc}. Inspect {dest}.") from exc
+            print(f"Removed previous robot-local branch: {old['branch']}", flush=True)
+        print(f"VERIFIED {state['host']}  {dest}  {branch or '(detached)'}  {sha}\nSite: {settings}\nPython: {state['settings']['LEROBOT_PY']}\n"
               "Synthetic LeRobot round trip passed; this receipt does not verify physical teleoperation or motion.", flush=True)
 
 
