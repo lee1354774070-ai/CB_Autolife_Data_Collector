@@ -49,7 +49,9 @@ def idle(data=None):
     # Also find an orphaned save worker: a closed operator terminal is not proof of idleness.
     names = {b"record_lerobot_official.py", b"start_lerobot_official_collect.sh",
              b"vr_collector_control.py", b"background_saves.py"}
-    dagger = (b"dagger/run.py", b"dagger/supervisor.py", b"dagger/runtime.py", b"dagger/stack.launch.py")
+    # Also recognize the outgoing release when upgrading an already installed robot.
+    dagger = (b"dagger.host", b"dagger.session", b"dagger.v4.node", b"dagger/v4/stack.launch.py",
+              b"dagger/run.py", b"dagger/supervisor.py", b"dagger/runtime.py", b"dagger/stack.launch.py")
     dagger_suffixes = tuple(b"/" + d for d in dagger)
     for entry in PROC.glob("[0-9]*/cmdline"):
         try:

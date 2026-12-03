@@ -58,12 +58,12 @@ BT.709 标签的默认 RGB 读回不符合预期，不能仅写入颜色标签�
 
 ```bash
 # 仅 CPU，确认基准与验证依赖可用；显式指定目标环境的 FFmpeg。
-python -B scripts/benchmark_video_encoding.py \
+python -B tools/diagnostics/benchmark_video_encoding.py \
   --backend cpu --ffmpeg /path/to/ffmpeg \
   --output /tmp/collector-encoding-cpu-new
 
 # 仅在已经确认可占用 GPU、机器人静止且无人遥操时进行硬件测试。
-python -B scripts/benchmark_video_encoding.py \
+python -B tools/diagnostics/benchmark_video_encoding.py \
   --backend nvenc --compare-cpu --ffmpeg /path/to/ffmpeg \
   --cameras 3 --frames 90 --width 640 --height 480 --threads 1 \
   --output /tmp/collector-encoding-nvenc-new
@@ -76,7 +76,7 @@ python -B scripts/benchmark_video_encoding.py \
 
 ## 集成边界与检查
 
-`video_encoding.py` 不依赖 ROS，提供：
+`collector/storage/video_encoding.py` 不依赖 ROS，提供：
 
 - `select_encoder(args, rgb_sizes, logger)`：启动选择，CPU 返回 `None`。
 - `validate_resume_encoding(info)`：现有 RGB 视频格式兼容检查。

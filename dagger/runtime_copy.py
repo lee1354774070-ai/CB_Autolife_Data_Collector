@@ -13,7 +13,7 @@ from .dependencies import validate, BUNDLED_CONTROLLER, BUNDLED_RESET_ROOT, BUND
 def _hashes(root):
     return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(root.rglob("*")) if path.is_file()
-            and not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(root).parts)}
+            and not any(part.startswith(".") or part in {"__pycache__", "test", "integration"} for part in path.relative_to(root).parts)}
 
 
 def prepare_copy(source_root: Path, cache_root: Path) -> Path:
@@ -41,7 +41,7 @@ def prepare_copy(source_root: Path, cache_root: Path) -> Path:
     with tempfile.TemporaryDirectory(dir=cache_root, prefix=".prepare-") as temporary:
         stage = Path(temporary) / "v4"
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns(
-            ".*", "__pycache__", "*.pyc", "build", "install", "log", "logs"))
+            ".*", "__pycache__", "*.pyc", "build", "install", "log", "logs", "test", "integration"))
         # Bundled snapshot already contains v4_controller.patch; never apply twice.
         controller_patch = BUNDLED_RESET_ROOT / 'controller.patch' if bundled else patch
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(controller_patch)],

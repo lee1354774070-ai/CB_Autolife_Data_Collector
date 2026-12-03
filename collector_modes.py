@@ -11,9 +11,9 @@ from __future__ import annotations
 import argparse
 import os
 
-from robot_labels import S2_LABEL, check_robot_type
+from collector.schema.robot_labels import S2_LABEL, check_robot_type
 from subtask_annotations import parse_subtasks
-from tactile_limit import EVENT_OPTION, OPTION, event_threshold, reject_unverified_factory_limit
+from collector.sensors.tactile_limit import EVENT_OPTION, OPTION, event_threshold, reject_unverified_factory_limit
 
 
 MODES = ("keyboard", "vr", "subtask", "dagger")

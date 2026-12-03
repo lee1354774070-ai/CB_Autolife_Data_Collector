@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>CB Collector | DAgger</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="vendor/aframe.min.js"></script>
+    <script src="vr_app.js?v=gateway-v1" defer></script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main id="launchPanel" class="launch-panel">
+      <div class="brand-logo">AUTOLIFE</div>
+      <div class="title">CB Collector | DAgger</div>
+      <div id="serverUrl" class="server-url">正在连接…</div>
+      <section id="hardwareControl" class="hardware-control" aria-live="polite">
+        <div class="hardware-status-row">
+          <span id="hardwareStatusDot" class="hardware-status-dot"></span>
+          <span id="hardwareStatusLabel" class="hardware-status-label">等待控制器</span>
+        </div>
+        <div id="hardwareStatusDetail" class="hardware-status-detail">正在连接…</div>
+        <div class="follow-options" hidden>
+          <label for="waistFollowToggle"><input id="waistFollowToggle" type="checkbox" disabled>Waist follow</label>
+          <label for="headFollowToggle"><input id="headFollowToggle" type="checkbox" disabled>Head follow</label>
+        </div>
+        <button id="hardwareToggleButton" class="hardware-toggle-button" type="button" disabled>
+          进入 VR
+        </button>
+        <div class="hardware-safety-hint">连接头显不会启动录制或使能电机。</div>
+      </section>
+      <section class="dagger-guide" aria-label="集合版 DAgger 操作说明">
+        <strong>集合版 DAgger · 统一按键</strong>
+        <div class="dagger-guide-grid">
+          <span>机器人终端启动后自动录制</span>
+          <span><kbd>GL / GR</kbd> 按住任一握持键接管</span>
+          <span><kbd>Y 短按松开</kbd> 丢弃本条，不复位</span>
+          <span><kbd>B</kbd> 确认任务成功并保存，不复位</span>
+          <span>松开 Grip 保持，不自动交还</span>
+          <span><kbd>Y 按住1秒</kbd> 任务失败并保存，不复位</span>
+        </div>
+        <p>松开 B/Y 确认操作。正常结束并确认落盘后才交还原发布者；异常时保持。</p>
+      </section>
+      <button id="startVrButton" class="start-button" type="button">进入 VR</button>
+      <button id="cameraModeButton" class="camera-mode-button" type="button">画面：透视</button>
+      <div id="statusText" class="status-text">正在准备…</div>
+    </main>
+    <a-scene vr-mode-ui="enabled: false"
+      webxr="referenceSpaceType: local-floor; optionalFeatures: local-floor, bounded-floor"
+      renderer="antialias: true; colorManagement: true" background="color: #05070A">
+      <a-entity webxr-passthrough="referenceSpaceType: local-floor"></a-entity>
+      <a-entity id="cameraRig" position="0 1.55 -2.0"></a-entity>
+      <a-entity id="leftHand" oculus-touch-controls="hand: left"></a-entity>
+      <a-entity id="rightHand" oculus-touch-controls="hand: right"></a-entity>
+      <a-entity light="type: ambient; intensity: 1.0"></a-entity>
+    </a-scene>
+  </body>
+</html>

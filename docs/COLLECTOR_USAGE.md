@@ -65,37 +65,7 @@ SUBTASKS_JSON='["Pick up the towel with the right hand","Pass it to the left han
 bash start_lerobot_official_collect.sh hotel_towel_stages
 ```
 
-**DAgger corrections (`dagger`).** Not the factory app: use the reviewed V4 incremental controller and a matching Thor baseline/frame service. The headset browser uses the robot's HTTPS port (8447 by default). Verify the robot profile, URDF, control authority, token, checkpoint and task pose. Without them use the factory modes only. Control uses 21 joints/grippers and three RGB views; additional recorded observations do not change model control dimensions.
-
-Fill in reviewed site values on the robot. The reset plan must belong to this robot; free-text tasks require an explicit gripper phase and pose. Set `IMAGE_SOURCE=alshm` for the verified SDK path or `shm` for legacy. The final command below is a **read-only preflight**.
-
-```bash
-read -rp 'Reviewed profile (s2_v2_2/s3_v3_1): ' DAGGER_ROBOT_PROFILE
-read -rp 'Thor service URL: ' DAGGER_SERVER_URL
-read -rp 'Private token file on robot: ' DAGGER_TOKEN_FILE
-read -rp 'Robot-specific reset plan path: ' DAGGER_RESET_PLAN
-read -rp 'Reviewed pose name: ' DAGGER_RESET_POSE
-read -rp 'Trained task instruction: ' TASK_TEXT
-read -rp 'Task gripper phase (pick/place/continuous): ' DAGGER_GRIPPER_PHASE
-read -rp 'Verified camera source (alshm/shm): ' IMAGE_SOURCE
-export DAGGER_ROBOT_PROFILE DAGGER_SERVER_URL DAGGER_TOKEN_FILE DAGGER_RESET_PLAN
-export DAGGER_RESET_POSE TASK_TEXT DAGGER_GRIPPER_PHASE IMAGE_SOURCE
-export COLLECTOR_MODE=dagger DAGGER_BACKEND=owned ACTION_MODE=joint
-export WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0 WITH_DEPTH=0 DAGGER_PUBLISH=0
-bash start_lerobot_official_collect.sh corrections --check
-```
-
-After preflight, `bash start_lerobot_official_collect.sh corrections` in the same shell starts a non-publishing session. Unlike read-only `--check`, startup checks ownership and may gracefully relinquish confirmed-idle competing modules; schedule an approved window. Only after separate on-site motion authorization, an available emergency stop and a safe workspace, exit the no-publish session and restart with `DAGGER_PUBLISH=1`. **Never run two command owners.** `DAGGER_BACKEND=attach` attaches only to a matching compatible host; Q detaches without shutting down that host. Attach cannot reconfigure the host's recorder.
-
-| DAgger action | VR / terminal |
-|---|---|
-| Start; take over | A / terminal C; a fresh press of either Grip takes over immediately, with no automatic return. Face buttons need no dual Grip. |
-| Confirm task success and save | B / terminal A; operator confirmation, not automatic success detection. |
-| Valid recording of a failed task: save | Hold Y for 1 s / terminal K. |
-| Discard, no save | Tap and release Y / terminal X or D. |
-| Reset; exit | X / terminal R only when permitted (may move hardware); F seals, Q exits. Explicitly resolve pending trials first. |
-
-For a factory mode after DAgger, open a fresh SSH shell and repeat step 1 to avoid leaking DAgger settings.
+**DAgger corrections.** Start the resident V4 gateway separately, then start one continuous episode with `COLLECTOR_MODE=dagger ACTION_MODE=joint`. Grip takes over locally, release holds, and the previous live publisher must replan after normal exit. [Gateway, controls and external publisher guide](DAGGER_GATEWAY.md).
 
 ## 4. Save, resume and collect multiple tasks
 
@@ -121,8 +91,8 @@ DS="$OUTPUT_BASE_DIR/hotel_water/dataset"
 python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/meta/info.json"
 "$LEROBOT_PY" collector_control.py summary --dataset-root "$DS"
 "$LEROBOT_PY" collector_control.py sync-report --sync-log "$DS/sync_log.jsonl"
-"$LEROBOT_PY" extract_first_frames.py --help
-"$LEROBOT_PY" convert_dataset.py --help
+"$LEROBOT_PY" -m tools.data.extract_first_frames --help
+"$LEROBOT_PY" -m tools.data.convert_dataset --help
 ```
 
-Use `extract_first_frames.py` to backfill missing first-frame images offline. With recorded EEF, `convert_dataset.py` lets you choose `joint`, `eef`, `eef+gripper` or `all` independently for state and action, targeting a **new, non-nested directory**. It cannot synthesize missing poses. Use the [deployment acceptance procedure](NEW_ROBOT_DEPLOYMENT.md) on first handoff or after hardware changes.
+Use `tools/data/extract_first_frames.py` to backfill missing first-frame images offline. With recorded EEF, `tools/data/convert_dataset.py` lets you choose `joint`, `eef`, `eef+gripper` or `all` independently for state and action, targeting a **new, non-nested directory**. It cannot synthesize missing poses. Use the [deployment acceptance procedure](NEW_ROBOT_DEPLOYMENT.md) on first handoff or after hardware changes.

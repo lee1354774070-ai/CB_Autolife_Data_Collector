@@ -1,0 +1,1 @@
+"""Collector sensors regression tests."""

@@ -8,7 +8,7 @@ imports LeRobot, creates output directories, or contacts a robot.
 from __future__ import annotations
 
 import sys
-from recorder_config import build_parser
+from collector.recorder_config import build_parser
 
 
 # Most environment names map directly to argparse options. Only spelling and
@@ -47,7 +47,7 @@ EXTRA = {
     'TASK_NAME': ('mango_pick', 'First positional argument: one directory name, not a path. Reuse it to resume the same dataset.'),
     'TASK_TEXT': ('second argument or task_name', 'Natural-language instruction per episode. Change this while keeping task_name to collect multiple tasks in one dataset.'),
     'OUTPUT_BASE_DIR': ('$HOME/collector_data', 'Local data parent by default; no NAS required. An explicit site path wins. Dataset and logs are siblings under task_name/.'),
-    'COLLECTOR_MODE': ('keyboard (or inferred legacy VR_CONTROL/SUBTASKS_JSON)', 'keyboard|vr|subtask|dagger. keyboard/vr/subtask use factory teleoperation and status_target; dagger uses joint plus inspected V4/HG dependencies and Thor. DAGGER_PUBLISH=0 by default; no automatic motion.'),
+    'COLLECTOR_MODE': ('keyboard (or inferred legacy VR_CONTROL/SUBTASKS_JSON)', 'keyboard|vr|subtask|dagger. keyboard/vr/subtask use factory teleoperation and status_target; dagger records joint output from the resident, model-independent V4 gateway. Recording never enables hardware.'),
     'VR_CONTROL': (0, 'Legacy VR button switch. Prefer COLLECTOR_MODE. Explicit contradictory mode settings are rejected.'),
     'VR_START_DELAY_SEC': (3, 'VR start countdown, seconds in [0,30]. B/Y cancels it; lost input cancels it.'),
     'VR_A_LONG_PRESS_SEC': (1, 'Legacy variable name: B hold threshold in subtask mode, seconds in [0.2,10]. Release with GL+GR held to save early.'),
@@ -71,18 +71,16 @@ EXTRA = {
     'MKL_NUM_THREADS': (1, 'MKL thread cap; same policy as OMP_NUM_THREADS.'),
     'OPENBLAS_NUM_THREADS': (1, 'OpenBLAS thread cap; same policy as OMP_NUM_THREADS.'),
     'HG_DAGGER_RECORDER_CPUS': ('profile/available-CPU selection', 'DAgger recorder CPU affinity. Explicit lists must pass taskset; do not starve the controller.'),
-    'GROOT_REMOTE_TOKEN': ('unset', 'Compatibility token environment variable; if nonempty it overrides the token file. Prefer the file and never commit credentials.'),
-    'DAGGER_BACKEND': ('owned', 'owned starts an exclusive compatible controller. attach connects to an existing compatible host and never starts/stops it; Q only detaches. Match robot, task and output path.'),
-    'DAGGER_SERVER_URL': ('required', 'Thor GR00T baseline/frame URL, e.g. http://THOR_IP:8777. Preview servers are rejected.'),
-    'DAGGER_PUBLISH': (0, '0=no hardware publishing. 1=button-authorized control: A/C starts, Grip takes over, X/R resets when permitted. No automatic start.'),
-    'DAGGER_ROBOT_PROFILE': ('s2_v2_2 on robot 300; explicit elsewhere', 's2_v2_2|s3_v3_1. Requires inspected robot description and matching model/action/lease protocol; ROBOT_ID never guesses a model.'),
+    'DAGGER_GATEWAY_BIND': ('127.0.0.1', 'Publisher IP listener. Use local SSH forwarding or TLS on a trusted LAN.'),
+    'DAGGER_GATEWAY_PORT': (8756, 'Authenticated JSON-lines publisher TCP port; not the VR port.'),
+    'DAGGER_GATEWAY_TOKEN_FILE': ('~/.config/autolife_collector/publisher.token', 'Private token created by the resident gateway. Use a protected copy on authorized publisher hosts.'),
+    'DAGGER_GATEWAY_CERT': ('unset', 'TLS certificate; required with DAGGER_GATEWAY_KEY for a non-loopback bind.'),
+    'DAGGER_GATEWAY_KEY': ('unset', 'TLS private key matching DAGGER_GATEWAY_CERT.'),
+    'DAGGER_ROBOT_PROFILE': ('from ROBOT_TYPE', 'Reviewed V4 calibration: s2_v2_2 or s3_v3_1. Independent of robot number.'),
     'DAGGER_ROBOT_DESCRIPTION_ROOT': ('required for S3', 'S3 SDK description directory containing reviewed urdfs/robot_v3_1.urdf and srdfs/robot_v3_1.srdf. S2 uses inspected V4 files.'),
-    'DAGGER_TOKEN_FILE': ('/home/ubuntu/.config/autolife_hg_dagger/groot_server.token', 'Thor authentication token file. Never put a token in a URL or commit it.'),
-    'DAGGER_DEPENDENCY_ROOT': ('bundled teleop_snapshot/', 'Parent of inspected V4 sources; key files are hash-checked. Do not patch the colleague original.'),
-    'DAGGER_TOOLS_ROOT': ('legacy optional Tools root', 'Retained compatibility setting; health checks now use the bundled HTTP client, not a full Tools checkout.'),
-    'DAGGER_ROS_SETUP': ('workspace install/setup.bash if present, otherwise system Jazzy', 'Explicit ROS setup path must exist.'),
+    'DAGGER_DEPENDENCY_ROOT': ('bundled vendor/', 'Parent of inspected V4 sources; key files are hash-checked. Do not patch the colleague original.'),
     'DAGGER_WEB_PORT': (8447, 'Incremental VR HTTPS port. Changing ports does not authorize two controllers.'),
-    'DAGGER_ROS_PY': ('/usr/bin/python3', 'Supervisor/bridge ROS interpreter.'),
+    'DAGGER_ROS_PY': ('/usr/bin/python3', 'ROS interpreter for local gateway and hand mapper.'),
     'DAGGER_VR_PY': ('/home/ubuntu/ros2_ws/venvs/openarmx_v4_placo/bin/python', 'Reviewed incremental controller interpreter, including Placo.'),
     'DAGGER_WEB_PY': ('/home/ubuntu/ros2_ws/venvs/hg_dagger_web/bin/python', 'HTTPS/WebXR interpreter.'),
 }

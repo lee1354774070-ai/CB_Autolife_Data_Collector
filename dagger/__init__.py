@@ -1,1 +1,1 @@
-"""Optional model-profile-selected incremental-teleoperation DAgger integration."""
+"""Resident command arbitration and model-independent correction recording."""

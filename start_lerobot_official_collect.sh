@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Usage:
-#   bash /home/ubuntu/lerobot_data_collector/start_lerobot_official_collect.sh [task_name] [task_text]
-#   TASK_TEXT="pick the mango" bash /home/ubuntu/lerobot_data_collector/start_lerobot_official_collect.sh pick_the_mango
+#   bash start_lerobot_official_collect.sh [task_name] [task_text]
+#   TASK_TEXT="pick the mango" bash start_lerobot_official_collect.sh pick_the_mango
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" = "--help" || "${1:-}" = "-h" || "${2:-}" = "--help" || "${2:-}" = "-h" ]]; then
@@ -80,10 +80,10 @@ MODE_CONFIG="$(python3 "${SCRIPT_DIR}/collector_modes.py" --mode "${COLLECTOR_MO
 read -r COLLECTOR_MODE VR_CONTROL SUBTASK_COUNT <<< "${MODE_CONFIG}"
 printf 'AutoLife Collector | mode=%s | %s\n' "${COLLECTOR_MODE}" "${SCRIPT_DIR}"
 if [ "${COLLECTOR_MODE}" = "dagger" ]; then
-    # The owned recorder consumes these passive streams; attach verifies the
-    # running host's schema instead of reconfiguring it.
+    # Keep the recorder separate from the resident command owner.
     export WITH_FORCE WITH_TACTILE
-    exec python3 "${SCRIPT_DIR}/dagger/run.py" "$@"
+    cd "${SCRIPT_DIR}"
+    exec python3 -m dagger.session "$@"
 fi
 # Factory VR modes read controller targets from the continuous status stream.
 if [[ "${COLLECTOR_MODE}" = "vr" || "${COLLECTOR_MODE}" = "subtask" ]]; then
@@ -292,7 +292,7 @@ CAMERA_ONLY="${CAMERA_ONLY:-0}"
 COLLECT_FPS="${COLLECT_FPS:-30}"
 WITH_DEPTH="${WITH_DEPTH:-0}"
 BRIDGE_CAMERAS=(rgbd_head_color hand_left hand_right)
-if [[ "${_COLLECTOR_DAGGER_RECORDING:-0}" != "1" && -z "${IMAGE_SOURCE:-}" && -e /dev/shm/alshm_camera_rgbd_head_rgbd ]]; then
+if [[ -z "${IMAGE_SOURCE:-}" && -e /dev/shm/alshm_camera_rgbd_head_rgbd ]]; then
     IMAGE_SOURCE=alshm
 fi
 IMAGE_SOURCE="${IMAGE_SOURCE:-shm}"
@@ -519,7 +519,8 @@ fi
 echo "============================================================"
 echo "Interactive controls"
 if [ "${_COLLECTOR_DAGGER_RECORDING:-0}" = "1" ]; then
-    echo "  Recorder managed by DAgger supervisor; use the outer terminal/VR controls."
+    INPUT_CLOSED=1
+    echo "  Recorder managed by the DAgger session; use the outer terminal/VR controls."
 else
 echo "  Enter   - Start a new episode"
 if [ "${SUBTASK_COUNT}" -gt 0 ]; then
@@ -549,6 +550,9 @@ while true; do
     if ! kill -0 "${RECORDER_PID}" 2>/dev/null; then
         echo ""
         echo "Recorder process exited. Check ${LOG_PREFIX}.record_lerobot_official.log"
+        if [[ "${_COLLECTOR_DAGGER_RECORDING:-0}" == 1 ]]; then
+            wait "${RECORDER_PID}"
+        fi
         break
     fi
 
@@ -564,9 +568,6 @@ while true; do
     fi
 
     if IFS= read -rsn1 -t 0.2 key; then
-        if [ "${_COLLECTOR_DAGGER_RECORDING:-0}" = "1" ]; then
-            continue  # Only the authority supervisor may open/close DAgger episodes.
-        fi
         case "${key}" in
             "")
                 echo ""

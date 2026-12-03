@@ -251,7 +251,7 @@ def probe(backend, expected=None):
     import torch
     sys.path.insert(0, str(ROOT))
     import record_lerobot_official as recorder  # Imports ROS and the real recorder dependencies; no node created.
-    from jpeg_decoding import select_jpeg_decoder
+    from collector.sensors.jpeg_decoding import select_jpeg_decoder
     av.logging.set_libav_level(av.logging.ERROR)  # Only this synthetic probe; suppress per-frame x264 statistics.
     if sys.version_info[:2] != (3, 12):
         raise RuntimeError('ROS 2 Jazzy requires this installer to use Python 3.12')

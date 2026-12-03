@@ -1,7 +1,6 @@
 {
-  "source": "Robot 300 validated HG-DAgger config and web assets, 2026-10-08",
+  "source": "Robot 300 validated HG-DAgger web assets, 2026-10-08",
   "files": {
-    "config/hg_dagger.yaml": "2cca5e4a02d2c5a90c7da8d3580dd2f15d2be04e9394430ca75c54782ab58a43",
     "web/index.html": "4471275b1da8565244c0caf9c69ccfb093f3b70b29f5ef7d5c1462cbbc5f21f0",
     "web/styles.css": "f447b2ba2f33c5ee9f781b3063a20fd62f7582947f4b13332b411f8af5fe1582",
     "web/vr_app.js": "ce64186d78753da56da42af7695589e4c3ff6f84b5d9b634b58822e209b1c5b8",

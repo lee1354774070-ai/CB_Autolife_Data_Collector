@@ -10,10 +10,12 @@ import time
 def apply_authority(controller, payload, mode):
     epoch = payload.get("authority_epoch")
     session = payload.get("session_id")
-    if type(epoch) is not int or epoch < 0 or not isinstance(session, str):
+    if type(epoch) is not int or epoch < 0 or not isinstance(session, str) or not session:
         return False
     old_epoch = controller._collector_authority_epoch
     old_session = controller._collector_session_id
+    if old_session and old_session != session:
+        return False  # The resident gateway and this controller share a lifetime.
     if session == old_session and epoch < old_epoch:
         return False
     controller._collector_reset_pending = bool(payload.get('quick_reset', {}).get('pending'))
@@ -23,7 +25,11 @@ def apply_authority(controller, payload, mode):
     stopping = (epoch != old_epoch and old_mode in (
         "POLICY_ACTIVE", "POLICY_WARMUP", "EXPERT_READY", "EXPERT_ACTIVE")
         and mode in ("DISARMED", "ESTOP", "FAILURE_HOLD", "EXPERT_RELEASE_REQUIRED", "EXPERT_READY"))
-    if entering_expert or stopping or getattr(controller, '_collector_handoff_pending', False):
+    # Depth-one DDS may coalesce an intermediate HOLD. A new active epoch
+    # must re-anchor even when both observed modes happen to have the same name.
+    new_active_epoch = (bool(old_session) and epoch != old_epoch
+                        and mode in ("POLICY_ACTIVE", "EXPERT_READY", "EXPERT_ACTIVE"))
+    if entering_expert or stopping or new_active_epoch or getattr(controller, '_collector_handoff_pending', False):
         controller._collector_handoff_pending = True
         # Fence immediately, including any IK already running off-lock. Its
         # commit rechecks the epoch and mailbox sequence before accepting it.

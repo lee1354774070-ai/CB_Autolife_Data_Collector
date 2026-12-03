@@ -131,17 +131,13 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 
 | 参数 | 启动默认 | 用途与边界 | 录制器 CLI |
 |---|---|---|---|
-| `DAGGER_BACKEND` | `owned` | owned 启动审核过的专属宿主；attach 只连接已兼容宿主，不更改其配置，Q 仅断开。 | · |
-| `DAGGER_PUBLISH` | `0` | 0 不发布硬件指令；1 授权按键后可运动/复位。不会自动开始，只能在现场授权后开启。 | · |
-| `DAGGER_SERVER_URL` | `required (owned)` | Thor GR00T 可执行 baseline/frame 服务 URL；预览服务不适用，不要照搬历史 IP/端口。 | · |
-| `DAGGER_TOKEN_FILE` | `/home/ubuntu/.config/autolife_hg_dagger/groot_server.token` | 机器人本地认证文件；设置本站路径、限制权限，不要把 token 提交 Git。 | · |
-| `GROOT_REMOTE_TOKEN` | `unset` | 兼容认证变量；非空时优先于 token 文件。优先单用文件，避免泄露或旧值覆盖。 | · |
-| `DAGGER_ROBOT_PROFILE` | `auto*` | 只支持 s2_v2_2 或 s3_v3_1。明确 S3 标签可选 S3；历史 300 有 S2 默认。新机明确指定并与 Thor 核对。 | · |
+| `DAGGER_ROBOT_PROFILE` | 从 ROBOT_TYPE 解析 | 审核过的 s2_v2_2 或 s3_v3_1，与机身编号无关。 | · |
 | `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 原厂 SDK 目录](../dagger/robot_profile.py) | 目录内须有经审核的 `urdfs/robot_v3_1.urdf` 和 `srdfs/robot_v3_1.srdf`；S2 使用随附模型。仅在 S3 的安装路径不同时覆盖。 | · |
-| `DAGGER_DEPENDENCY_ROOT` | `teleop_snapshot/` | V4 来源根目录；启动前检查版本并使用私有运行副本，不改同事原代码。 | · |
-| `DAGGER_TOOLS_ROOT` | `auto*` | 兼容旧 Tools 根目录；独立库回退历史 /home/ubuntu/Autolife_VLA_Tools，无须为 health 检查另装全套。 | · |
+| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | V4 来源根目录；启动前检查版本并使用私有运行副本，不改同事原代码。 | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | DAgger 录制线程 CPU 亲和性，例 12-19 仅用于已核实布局；其余按可用核选择，不应挤占控制进程。 | · |
-| `DAGGER_ROS_SETUP` | `auto` | 存在时用工作区 install/setup.bash，否则系统 Jazzy；显式设置必须存在。 | · |
+| `DAGGER_GATEWAY_BIND`, `DAGGER_GATEWAY_PORT` | 127.0.0.1:8756 | 外部动作入口。默认使用回环或 SSH 转发。 | · |
+| `DAGGER_GATEWAY_TOKEN_FILE` | ~/.config/autolife_collector/publisher.token | 发布者密钥。仅账户可读写。 | · |
+| `DAGGER_GATEWAY_CERT`, `DAGGER_GATEWAY_KEY` | 未设置 | 非回环监听必须配置 TLS 证书和私钥。 | · |
 | `DAGGER_WEB_PORT` | `8447` | V4 HTTPS 端口，范围 1–65535；不是原厂 App 端口。 | · |
 | `DAGGER_ROS_PY` | `/usr/bin/python3` | ROS 监督器/桥接和 attach 的解释器。 | · |
 | `DAGGER_VR_PY` | `/home/ubuntu/ros2_ws/venvs/openarmx_v4_placo/bin/python` | 审核过的增量遥操作/Placo 环境，位置随现场部署。 | · |
@@ -152,12 +148,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | 参数 | 启动默认 | 用途与边界 | 录制器 CLI |
 |---|---|---|---|
 | `MOTION_LOCK_FILE` | `/tmp/lerobot_robot_<domain>_<id>.motion.lock` | 录制和受保护复位共用的 advisory lock；同机组件须一致，不要改路径绕过锁。 | `--motion-lock-file` |
-| `DAGGER_GRIPPER_PHASE` | `auto` | 内置任务可自动匹配；自定义任务明确选择 pick、place 或 continuous，与 Thor 校验。 | · |
-| `DAGGER_EXPECTED_CHECKPOINT` | `unset` | 期望 Thor 已加载的模型标识；不匹配时拒绝开始。 | · |
-| `DAGGER_RESET_PLAN` | `/home/ubuntu/MZJ_laundry_launcher/laundry_cycle_plan.json` | 本机已标定计划 JSON，引用姿态库；无 robot_id 的老计划只适用于 300。 | · |
-| `DAGGER_RESET_POSE` | `auto*` | 计划里的具名姿态；内置任务可按计划映射，自定义任务须明确选。不会通过自由文本猜姿态。 | · |
 | `HG_DAGGER_ROBOT_ID` | `unset` | 仅 source_ros_env.sh 的历史编号覆盖；新机使用 ROBOT_ID，并在 source ROS 后加载站点配置。 | · |
-| `COLLECTOR_WEB_MODE` | `dagger` | V4 网页桥的展示模式（dagger、vr、subtask），不选择数采工作流，也不向原厂 App 加载 V4 页面。 | · |
 
 ## 仅限 Python 录制器或由启动器生成的参数
 
@@ -218,16 +209,17 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `--resume` | 关 | 仅重试本安装器留下且参数相同的环境，有完整创建回执才跳过克隆；与预览、检查互斥。首次部署失败时，电脑端向导会自动选择恢复方式。 |
 | `-h` / `--help` | 关 | 查看该版本实际支持的公开选项。 |
 
-DAgger：`COLLECTOR_MODE=dagger bash start_lerobot_official_collect.sh task_name [task_text] [选项]`。`--check` 只读预检；`--serve` 让 owned 宿主脱离交互终端保持服务；`--reset-only` 是独立的受保护姿态复位，**可能移动机器人，不是部署测试**。`--check` 与发布程序的普通启动不是同一件事；`--serve` 不适用于 attach。`start_dagger.sh` 和桌面便捷脚本含历史站点路径/配置，在新机上优先用统一入口。
+DAgger 的常驻进程和录制会话是两个入口。参见[外部发布者和权限说明](DAGGER_GATEWAY_zh.md)。
 
 其他工具有各自的参数命名空间；查询方法如下，不要把这些选项传给采集启动器。`validate_passive_capture.py` 是特定 S3 配置的被动试录工具，不是任意新机器的通用验收命令；通用流程见部署教程。
 
 ```bash
 python3 scripts/setup_collector_env.py --help
-python3 dagger/run.py --help
+python3 -m dagger.host --help
+python3 -m dagger.session --help
 python3 collector_control.py --help
 python3 collector_control.py command --help
 python3 scripts/validate_passive_capture.py --help
-"$LEROBOT_PY" convert_dataset.py --help
-"$LEROBOT_PY" extract_first_frames.py --help
+"$LEROBOT_PY" -m tools.data.convert_dataset --help
+"$LEROBOT_PY" -m tools.data.extract_first_frames --help
 ```

@@ -1,0 +1,1 @@
+"""Collector storage regression tests."""

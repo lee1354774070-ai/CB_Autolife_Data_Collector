@@ -22,7 +22,6 @@ HASHES = {
 
 ASSETS = Path(__file__).with_name("assets")
 ASSET_HASHES = {
-    "config/hg_dagger.yaml": "2cca5e4a02d2c5a90c7da8d3580dd2f15d2be04e9394430ca75c54782ab58a43",
     "web/index.html": "4471275b1da8565244c0caf9c69ccfb093f3b70b29f5ef7d5c1462cbbc5f21f0",
     "web/styles.css": "f447b2ba2f33c5ee9f781b3063a20fd62f7582947f4b13332b411f8af5fe1582",
     "web/vr_app.js": "ce64186d78753da56da42af7695589e4c3ff6f84b5d9b634b58822e209b1c5b8",
@@ -35,7 +34,7 @@ CONTROL_CENTER_RESET_CONTROLLER = "4db8de0ded806c546dfde83b2553dc3f3799c09a54e92
 BUNDLED_CONTROLLER = "7b2445f4328826a77116ae30422d8dcdcec0d240b3caf7e09c9c291c74ea6d2d"
 RESET_POSE_LOADER = "openarmx_teleop_vr_306_v4/openarmx_teleop_vr_306_v4/reset_pose_loader.py"
 RESET_POSE_LOADER_HASH = "2403a92529ec1dff466a0c379ef803f99c5d23809ff7378559b57c8440f7d210"
-BUNDLED_RESET_ROOT = Path(__file__).resolve().parents[1] / "teleop_snapshot/control_center_reset_pose"
+BUNDLED_RESET_ROOT = Path(__file__).resolve().parents[1] / "vendor/control_center_reset_pose"
 BUNDLED_RESET_HASHES = {
     "controller.patch": "ef333fc110c27fa40de2747fb8fde86fef586b225639d397f2098fc61e9c7bd7",
     "reset_pose_loader.py": RESET_POSE_LOADER_HASH,
@@ -130,13 +129,6 @@ def validate(root: Path) -> None:
         loader = root / RESET_POSE_LOADER
         if not loader.is_file() or hashlib.sha256(loader.read_bytes()).hexdigest() != RESET_POSE_LOADER_HASH:
             raise RuntimeError(f"DAgger dependency changed or missing: {loader}; inspect this build before running")
-
-
-def validate_saved_reset(root: Path) -> None:
-    validate(root)
-    controller = root / "openarmx_teleop_vr_306_v4/openarmx_teleop_vr_306_v4/controller_node.py"
-    if hashlib.sha256(controller.read_bytes()).hexdigest() not in {CONTROL_CENTER_RESET_CONTROLLER, BUNDLED_CONTROLLER}:
-        raise RuntimeError('全身复位需要已审核的控制中心保存姿态版本；不会退回原厂复位')
 
 
 def conflicting_processes(proc: Path = Path("/proc")) -> list[int]:

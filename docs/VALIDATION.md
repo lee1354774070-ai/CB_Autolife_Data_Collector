@@ -1,68 +1,33 @@
-# 当前版本验证与边界
+# Local validation and evidence boundaries
 
-## 2026-11-04 管理网页语音接入准备
+Run from the repository root on a workstation with ROS 2 Jazzy, LeRobot and the codec dependencies. Use a dedicated **loopback-only** domain with no motor controllers. These commands do not contact a robot or model server.
 
-基于上游 `165132d` 保留同事的真实回执、VR简洁日志和依赖适配。
-按用户新要求删除独立播报HTTP服务、页面资源及对应测试；保留只读NDJSON适配器，
-增加会话身份和连接内序号、异常回执校验、连接失败时日志句柄回收及回归。
-恢复用户指定的 `MAX_EPISODE_TEMP_GB=0` 默认值，其余存储保护不变。
+```bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=211 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General></Domain></CycloneDDS>'
+export PYTHONPATH="$PWD:${PYTHONPATH:-}" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+PY="${LEROBOT_PY:-$HOME/miniconda3/envs/lerobot/bin/python}"
+export LD_LIBRARY_PATH="$(dirname "$(dirname "$PY")")/lib:${LD_LIBRARY_PATH:-}"
+"$PY" -B -m unittest discover -s tests -t . -p 'test_*.py'
+node --test tests/teleoperation/test_feedback.js
+bash -n start_lerobot_official_collect.sh
+```
 
-- 开发机隔离域211、localhost发现、合成数据：527项Python测试，522通过、5项CUDA检查因本轮禁用GPU跳过，无失败。
-- 16项只读语音测试包括重复文本、PID/日志身份、无历史回放、源退出、格式异常和回执屏障；真实子进程CLI测试只监听临时模拟进程，退出不影响源进程。
-- 既有2项前端反馈测试通过；186个Python文件AST检查、全部已跟踪Shell脚本语法检查通过。
-- 管理网页代码由训练管理工具维护，其UI/权限/队列验收不计入上述Collector测试。
-- 本轮只读查看340代码和进程，没有部署、重启、开启第二个Collector、访问实时相机或发送动作。
-- 不据此声称新网页已上线、电脑真实发声、GPU性能优化或四种模式真机验收通过。
+- `tests/control/`: two authenticated clients, robot/session identity, stale tickets, local Grip, handback after durable save, abnormal exit and actual ROS packet contracts using synthetic robot 999. No motion.
+- `tests/recorder/`, `tests/teleoperation/`: four-mode dispatch, controls, lifecycle, telemetry and timing.
+- `tests/sensors/`, `tests/storage/`: schema and time alignment, image corruption, masks, EEF, actual LeRobot and Parquet writes, video readback, save faults and recovery.
+- `tests/deployment/`: disposable hosts/environments and repositories. An optional native/GPU test skipped on an unconfigured workstation is not a hardware pass.
 
-## 2026-10-30 采集与存储整合
+To include cached Conda installation, CUDA JPEG and the synthetic teleop ROS discovery fixtures in the first command, export `COLLECTOR_TEST_CONDA=/absolute/path/to/conda`, `COLLECTOR_TEST_NVJPEG=1` and `COLLECTOR_TEST_TELEOP_ROS=1` before running it. Use a workstation with those prerequisites.
 
-本记录对应2026-10-30在独立仓库进行的合并整理。先同步GitHub main至
-`b298454`，保留上游持久化后台队列、相机会话、F封口/Q退出和子任务B防重复逻辑，
-再合并本地SHM性能改动、GPU JPEG/视频适配、首帧导出和环境部署工具。
-此文档所属提交及后续Git历史才是版本依据，旧机器上的运行目录不代表本版已部署。
+The reviewed V4 snapshot also has an independent offline suite. From the same loopback-only shell:
+```bash
+PYTHONPATH="$PWD/vendor/openarmx_teleop_vr_306_v4:$PYTHONPATH" \
+  "$PY" -B -m pytest -p no:cacheprovider -q -rs vendor/openarmx_teleop_vr_306_v4/test
+```
+Tests that import the native controller or solver require Pinocchio and Placo in that interpreter. Read the skip reasons; an IK skip is not evidence for the physical controller. Snapshot tests are not copied into the resident runtime.
 
-## 软件验证
+Separate onsite acceptance: [deployment and stationary tests](NEW_ROBOT_DEPLOYMENT.md#stationary) and [gateway commissioning](DAGGER_GATEWAY.md). Physical handoff latency, VR haptics, calibration, motor response and sustained site load require on-site measurement.
 
-运行位置：开发机的独立Collector目录。Python 3.12.13、ROS 2 Jazzy、LeRobot 0.6.0、
-torch 2.11.0、torchvision 0.26.0、datasets 4.8.5、PyArrow 25.0.0、PyAV 15.1.0、NumPy 2.2.6。
-ROS测试使用域211和本机发现；数据全部为独立临时目录中的合成输入。
-
-| 检查 | 结果/范围 |
-|---|---|
-| CUDA开启的Python回归 | 498项全部通过、无跳过，包括实际nvJPEG解码及GPU故障注入 |
-| 隐藏CUDA的Python回归 | 498项，493通过、5项GPU专用检查按预期跳过，无失败 |
-| Web反馈测试 | 2项通过，覆盖接管振动及丢弃/失败保存提示 |
-| 静态检查 | 183个Python文件AST解析、11个Shell脚本语法检查通过 |
-| 启动器 | 全量帮助、单参数帮助和参数唯一性；不启动服务 |
-| 环境安装器 | 单元测试及CPU dry-run通过；本轮未新建/升级任何Conda环境 |
-| 无GPU行为 | 隐藏CUDA后，auto实际回退OpenCV；显式nvjpeg拒绝启动 |
-
-测试覆盖以下真实库调用，而非仅检查导入：
-
-- 四种模式的合成录制、后台暂存、继续下一条、提交/丢弃/封口/续录。
-- 三路RGB与深度的真实视频编码、逐帧解码和LeRobot读取，Parquet索引与数值标签核对。
-- 子任务、DAgger结果、逐维专家mask、Joint/EEF组合与离线转换。
-- 原始首帧PNG随episode发布，历史首帧按LeRobot v3视频偏移补提，不覆盖已有文件。
-- 编码进程终止后的队列恢复、缺失原始图像、写入失败、磁盘/内存预算、日志队列故障。
-- 保存后原始文件清理失败仍确认已保存，重启清理，不重复发布；历史文件哈希保持不变。
-- 后台worker与同步保存共用编码适配器；适配器进程边界用真实CPU FFmpeg验证，未冒充NVENC测试。
-- SHM元数据代际、文件替换/截断、重复帧、顺序匹配和有界队列。
-- GPU解码错误使当前条invalid，先前提交的meta/data/video/first_frame保持不变。
-
-复现命令与现场验收步骤见[测试指南](../ROBOT300_TESTING_zh.md)。
-移除的历史报告和旧固定路径性能脚本保留在Git历史；保留回归测试、运行依赖快照和来源哈希。
-
-## 未覆盖的范围
-
-- 本轮没有连接机器人、读取实时相机、重启服务或发送动作。
-- 四种模式是合成输入的软件集成回归，不是实际手柄、Thor推理或机器人闭环验收。
-- 未在目标机验证NVENC/VAAPI、VR同时运行时的负载、长时间录制或新环境完整安装。
-- 本机NVML报告驱动/库版本不匹配，但CUDA JPEG测试可以运行；没有修改系统驱动。
-  不能据此推断所有GPU功能可用，也不能把安装NVIDIA包等同于可用GPU。
-- GPU JPEG可能改变边缘像素；合成测试通过不代表所有真实JPEG或模型效果等价。
-
-性能工具分别测量[SHM与CPU颜色转换](../tests/benchmark_shm_reader.py)、
-[JPEG解码](GPU_JPEG_zh.md)和[视频编码](GPU_ENCODING_zh.md)。
-它们不替代整机CPU、相机时序、VR延迟及任务完成率的现场测量。
-
-2026-11-04在340上的后续集成、兼容检查与CPU/GPU环境边界见[340集成验证](ROBOT340_INTEGRATION_zh.md)。
+中文：以上是回环网络、模拟关节/手柄和临时数据集验证，不会启动电机或访问机器人。V4 快照的独立测试用上面的 pytest 命令；缺少 Pinocchio 或 Placo 时，对应项会跳过，不算通过。真实运动、头显反馈和持续负载须在现场另行验收。

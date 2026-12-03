@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import socket
 
-from robot_labels import S2_LABEL, S3_LABEL, check_robot_type
+from collector.schema.robot_labels import S2_LABEL, S3_LABEL, check_robot_type
 
 @dataclass(frozen=True)
 class RobotProfile:
@@ -60,22 +60,13 @@ class RobotProfile:
         if not Path(params["srdf_path"]).is_file():
             raise ValueError(f"Missing robot SRDF: {params['srdf_path']}")
 
-    def validate_health(self, health):
-        if (not health.get("ready") or health.get("policy_type") != "groot"
-                or health.get("mode") not in ("policy_only_baseline", "policy_only_frame")
-                or not health.get("controller_submission_receipts")
-                or health.get("outcome_history_offsets") or health.get("outcome_visual_history_required")
-                or health.get("preview_only") or health.get("hardware_execution_allowed") is False):
-            raise ValueError("DAgger requires an executable baseline/frame server with controller_submission receipts; preview is inspect/discard only")
-        # Older S2 services predate this field. Never apply that fallback to S3.
-        actual = health.get("robot_profile", "autolife_s2_v2_2")
-        if actual != self.wire_profile:
-            raise ValueError(f"Thor robot profile mismatch: expected {self.wire_profile}, got {actual}")
-
 
 def resolve_robot(env, *, hostname=None):
-    match = re.search(r"-(\d+)$", socket.gethostname() if hostname is None else hostname)
-    robot_id = env.get("ROBOT_ID", match.group(1) if match else "300")
+    hostname = socket.gethostname() if hostname is None else hostname
+    match = re.search(r"-(\d+)$", hostname)
+    robot_id = env.get("ROBOT_ID", match.group(1) if match else "")
+    if match and hostname.startswith("autolife-robot-") and robot_id != match.group(1):
+        raise ValueError("ROBOT_ID disagrees with the local robot hostname")
     domain = env.get("ROS_DOMAIN_ID", "0")
     if not re.fullmatch(r"[1-9][0-9]*", robot_id):
         raise ValueError("ROBOT_ID must be a positive decimal robot number")
@@ -88,8 +79,8 @@ def resolve_robot(env, *, hostname=None):
     if model is None:
         if kind == S3_LABEL:
             model = "s3_v3_1"
-        elif robot_id == "300":
-            model = "s2_v2_2"  # Existing 300 commands remain compatible.
+        elif kind == S2_LABEL:
+            model = "s2_v2_2"
         else:
             raise ValueError("Set DAGGER_ROBOT_PROFILE=s2_v2_2 or s3_v3_1; robot number does not identify its model")
     if model not in ("s2_v2_2", "s3_v3_1"):

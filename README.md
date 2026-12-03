@@ -53,7 +53,7 @@ Set variables **before** `bash start_lerobot_official_collect.sh`. The argument 
 | `WITH_HEAD`, `WITH_UPPER_WAIST`, `WITH_WAIST` | Add 3 head, 2 upper-waist **or** 4 full leg/waist dimensions to the 16 arm/gripper dimensions. Do not enable both waist switches. |
 | `WITH_EEF_STATE`, `WITH_EEF_ACTION` | Append measured or target dual-arm end-effector pose independently. |
 | `WITH_FORCE`, `WITH_TACTILE` | Optional passive hand observations on equipped robots, including DAgger. The tactile event threshold annotates measurements; it does not limit gripper force. |
-| `ACTION_MODE` | Factory modes normally use `status_target`; DAgger uses `joint` commands. Additional recorded observations do not change Thor's inputs or actions. |
+| `ACTION_MODE` | Factory modes normally use `status_target`; DAgger uses `joint` commands. The recorder does not load or constrain an inference model. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | Normally 30 FPS, `hand_left` and 0.03 s. Do not loosen synchronization to hide a stalled camera. |
 | `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Defaults to `$HOME/collector_data` on the robot unless explicitly configured. A queued save is not a durable save; wait for confirmation before shutdown. |
 
@@ -76,7 +76,7 @@ bash start_lerobot_official_collect.sh hotel_water
 | <a id="keyboard"></a>`keyboard` | Factory teleoperation, keyboard recording: Enter starts, S saves, D discards, F seals, Q finalizes and exits. |
 | <a id="vr"></a>`vr` | Factory headset app, not the V4 webpage. Hold both grips: A starts, B saves, Y discards. Use the factory reset interface when required. |
 | <a id="subtask"></a>`subtask` | Same factory app. Define ordered stages in `SUBTASKS_JSON`; short B marks, final mark saves, hold B then release to save early. |
-| <a id="dagger"></a>`dagger` | Reviewed V4 incremental controller and matching Thor service, headset browser HTTPS (default 8447). A starts, Grip takes over, B saves success, short Y discards; hold Y to save a failed task. Confirm control authority and profile before use. |
+| <a id="dagger"></a>`dagger` | [Resident V4 gateway](docs/DAGGER_GATEWAY.md), headset HTTPS 8447. Start the recorder to log one episode. Either Grip takes over immediately; release holds. B saves success; tap Y to discard or hold Y and release to save failure. |
 
 See [four runnable configurations, buttons and DAgger preflight](docs/COLLECTOR_USAGE.md). Do not start two controllers or two writers on the same output. A second workstation can restore SSH access without owning the recorder.
 
@@ -88,9 +88,18 @@ See [four runnable configurations, buttons and DAgger preflight](docs/COLLECTOR_
 
 Each task directory holds `dataset/` and sibling session `logs/`. The dataset contains metadata, per-frame Parquet, per-camera videos and first-frame PNGs. Resume with the same output parent, dataset name, schema and FPS after the previous process exits. Different task texts can share a dataset. Do not manually concatenate MP4 or Parquet files. Preserve invalidation and save receipts when debugging.
 
-[Save, resume, inspect and convert datasets](docs/COLLECTOR_USAGE.md) · [First-frame extraction and joint/EEF conversion examples (中文)](README_zh.md#first-frame-extraction)
+[Save, resume, inspect and convert datasets](docs/COLLECTOR_USAGE.md) · [Offline tools](tools/data/)
 
 <a id="references"></a>
 ## References
 
-[Technical design](INSTRUCTION.md) · [Environment installer](docs/ENVIRONMENT_SETUP.md) · [GPU JPEG decoding (中文)](docs/GPU_JPEG_zh.md) · [GPU video encoding (中文)](docs/GPU_ENCODING_zh.md) · [VR feedback](VR_FEEDBACK.md)
+[Technical design](docs/INSTRUCTION.md) · [Environment installer](docs/ENVIRONMENT_SETUP.md) · [GPU JPEG decoding (中文)](docs/GPU_JPEG_zh.md) · [GPU video encoding (中文)](docs/GPU_ENCODING_zh.md) · [VR feedback](docs/VR_FEEDBACK.md)
+
+## Repository map
+
+| Area | Start here |
+|---|---|
+| Acquisition | [Recorder](record_lerobot_official.py), [camera inputs and alignment](collector/sensors/), [feature schema](collector/schema/), [storage transactions and encoding](collector/storage/) |
+| Factory teleoperation | [VR button input](vr_collector_control.py), [feedback and reset](collector/teleoperation/), [ordered subtask annotations](subtask_annotations.py) |
+| DAgger | [One episode](dagger/session.py), [authority and publisher protocol](dagger/gateway/), [robot-side headset adapter](dagger/v4/), [reviewed third-party source](vendor/) |
+| Operations | [Deployment wizard](scripts/deploy_collector.py), [offline dataset tools](tools/data/), [diagnostics](tools/diagnostics/), [tests by subsystem](tests/) |

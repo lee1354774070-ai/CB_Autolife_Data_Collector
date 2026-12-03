@@ -131,17 +131,13 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 
 | Setting | Launcher default | Purpose and constraints | Recorder CLI |
 |---|---|---|---|
-| `DAGGER_BACKEND` | `owned` | owned manages a reviewed exclusive host; attach connects to an existing compatible host without reconfiguring it. Q detaches only. | · |
-| `DAGGER_PUBLISH` | `0` | 0 prevents hardware publishing; 1 permits button-triggered motion/reset, not automatic start. Requires site authorization. | · |
-| `DAGGER_SERVER_URL` | `required (owned)` | Thor executable baseline/frame URL. Preview services are rejected; use the actual endpoint, not historical addresses. | · |
-| `DAGGER_TOKEN_FILE` | `/home/ubuntu/.config/autolife_hg_dagger/groot_server.token` | Robot-local auth token file. Use the site path, restrict access and never commit it. | · |
-| `GROOT_REMOTE_TOKEN` | `unset` | Compatibility auth token. If nonempty overrides the token file. Prefer a file to avoid exposure or stale overrides. | · |
-| `DAGGER_ROBOT_PROFILE` | `auto*` | Only s2_v2_2 and s3_v3_1. An explicit S3 label can select S3; legacy 300 has an S2 fallback. Set explicitly and verify against Thor. | · |
+| `DAGGER_ROBOT_PROFILE` | from ROBOT_TYPE | Reviewed s2_v2_2 or s3_v3_1 calibration, independent of robot number. | · |
 | `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 vendor SDK directory](../dagger/robot_profile.py) | Directory containing the reviewed `urdfs/robot_v3_1.urdf` and `srdfs/robot_v3_1.srdf`. S2 uses bundled files. Override nonstandard S3 installation paths here. | · |
-| `DAGGER_DEPENDENCY_ROOT` | `teleop_snapshot/` | Reviewed V4 dependency parent; validates hashes and uses a private runtime copy. | · |
-| `DAGGER_TOOLS_ROOT` | `auto*` | Legacy Tools root; standalone fallback /home/ubuntu/Autolife_VLA_Tools. The health probe does not require installing the full Tools tree. | · |
+| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | Reviewed V4 dependency parent; validates hashes and uses a private runtime copy. | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | Recorder CPU affinity. 12-19 is site-specific, not a universal setting. Otherwise chosen from available CPUs; leave capacity for control. | · |
-| `DAGGER_ROS_SETUP` | `auto` | Workspace install/setup.bash if present, else system Jazzy; an explicit path must exist. | · |
+| `DAGGER_GATEWAY_BIND`, `DAGGER_GATEWAY_PORT` | 127.0.0.1:8756 | Publisher endpoint; use loopback or SSH forwarding by default. | · |
+| `DAGGER_GATEWAY_TOKEN_FILE` | ~/.config/autolife_collector/publisher.token | Private publisher credential. | · |
+| `DAGGER_GATEWAY_CERT`, `DAGGER_GATEWAY_KEY` | unset | Verified TLS certificate and key required for LAN binding. | · |
 | `DAGGER_WEB_PORT` | `8447` | V4 HTTPS port, 1–65535; not the factory app port. | · |
 | `DAGGER_ROS_PY` | `/usr/bin/python3` | Python for the ROS supervisor, bridge and attach client. | · |
 | `DAGGER_VR_PY` | `/home/ubuntu/ros2_ws/venvs/openarmx_v4_placo/bin/python` | Reviewed incremental teleop/Placo interpreter; override at a different site. | · |
@@ -152,12 +148,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | Setting | Launcher default | Purpose and constraints | Recorder CLI |
 |---|---|---|---|
 | `MOTION_LOCK_FILE` | `/tmp/lerobot_robot_<domain>_<id>.motion.lock` | Advisory lock shared with guarded reset; all components must agree. Never change it to bypass ownership. | `--motion-lock-file` |
-| `DAGGER_GRIPPER_PHASE` | `auto` | Built-in tasks can auto-match; set pick, place or continuous explicitly for custom instructions. Validated with Thor. | · |
-| `DAGGER_EXPECTED_CHECKPOINT` | `unset` | Expected checkpoint on Thor; a mismatch rejects start. | · |
-| `DAGGER_RESET_PLAN` | `/home/ubuntu/MZJ_laundry_launcher/laundry_cycle_plan.json` | Calibrated robot-specific plan referencing a pose library; legacy plans without robot_id are for 300 only. | · |
-| `DAGGER_RESET_POSE` | `auto*` | Named pose from the plan. Built-in tasks may use the mapping; choose explicitly for a custom task. No free-text pose guessing. | · |
 | `HG_DAGGER_ROBOT_ID` | `unset` | Legacy override in source_ros_env.sh only. Use ROBOT_ID and load site settings after sourcing ROS. | · |
-| `COLLECTOR_WEB_MODE` | `dagger` | V4 web bridge display mode (dagger, vr, subtask), not the collection workflow. Does not load V4 pages in the factory app. | · |
 
 ## Direct recorder only, or supplied by the launcher
 
@@ -218,16 +209,17 @@ The **robot-side environment installer** (`python3 scripts/setup_collector_env.p
 | `--resume` | off | Retry an installer-owned environment with identical options. Skip creation only for a verified completed creation; mutually exclusive with dry-run and check. The workstation wizard selects recovery automatically on a failed initial install. |
 | `-h` / `--help` | off | Show supported public options for this checkout. |
 
-DAgger: `COLLECTOR_MODE=dagger bash start_lerobot_official_collect.sh task_name [task_text] [options]`. `--check` is read-only preflight; `--serve` keeps an owned host alive without the interactive terminal; `--reset-only` is a guarded standalone reset that **may move the robot and is not an installation test**. A normal launch is not read-only preflight; attach does not accept `--serve`. Historical convenience scripts such as `start_dagger.sh` or the desktop launcher have site-specific presets; use the unified entry point on a new robot.
+The persistent gateway and single recording session have separate lifetimes. [Publisher and authority guide](DAGGER_GATEWAY.md).
 
 Other utilities have their own option namespaces. Inspect them separately, do not pass their options to the collection shell. `validate_passive_capture.py` is a passive probe for a specific S3 layout, not a universal new-robot acceptance command; use the deployment guide instead.
 
 ```bash
 python3 scripts/setup_collector_env.py --help
-python3 dagger/run.py --help
+python3 -m dagger.host --help
+python3 -m dagger.session --help
 python3 collector_control.py --help
 python3 collector_control.py command --help
 python3 scripts/validate_passive_capture.py --help
-"$LEROBOT_PY" convert_dataset.py --help
-"$LEROBOT_PY" extract_first_frames.py --help
+"$LEROBOT_PY" -m tools.data.convert_dataset --help
+"$LEROBOT_PY" -m tools.data.extract_first_frames --help
 ```

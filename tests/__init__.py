@@ -1,0 +1,1 @@
+"""Collector tests regression tests."""

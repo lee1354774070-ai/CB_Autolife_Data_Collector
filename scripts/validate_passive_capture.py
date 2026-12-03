@@ -25,7 +25,7 @@ def ensure_idle():
             argv = proc.read_bytes().split(b"\0")[:7]
         except OSError:
             continue
-        if any(arg.rsplit(b"/", 1)[-1].decode(errors="replace") in names or arg.endswith(b"/dagger/run.py")
+        if any(arg.rsplit(b"/", 1)[-1].decode(errors="replace") in names or arg in (b"dagger.host", b"dagger.session", b"dagger.v4.node") or arg.endswith(b"/dagger/run.py")
                for arg in argv if b"\n" not in arg):
             raise RuntimeError("A production collector is running; yielding without issuing commands")
 

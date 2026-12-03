@@ -287,7 +287,7 @@ Visually inspect the PNGs under `first_frame/{head_frame,left_frame,right_frame}
 |---|---|
 | Factory VR | With no joint motion, check headset input, countdown, start, save and discard. The saved count increases once for save and not for discard. |
 | Subtask | Run a stationary two-stage plan and mark twice with short B; inspect the sidecar for one overall task and ordered segments. Also test an early save with an unmarked tail. |
-| DAgger | Start with read-only `--check`; only in an authorized idle window start a no-publish session with `DAGGER_PUBLISH=0`. Check host, Thor, cameras and recording separately. Motion and takeover require independent on-site acceptance. |
+| DAgger | Separately run `python3 -m dagger.host --check`; simulated recording does not validate physical handoff. [Runbook](DAGGER_GATEWAY.md). |
 
 ## 5. Troubleshooting, network changes and updates
 
@@ -296,7 +296,7 @@ Visually inspect the PNGs under `first_frame/{head_frame,left_frame,right_frame}
 | SSH works but no joint packets | Verify physical ID, domain, local DDS and live factory arm publication. Changing the workstation IP does not imply a new ROS domain. |
 | Missing camera, slow initialization, invalid trial | Read `$CHECK_DIR/rgb_check/logs/N.record_lerobot_official.log` and `dataset/sync_log.jsonl`; distinguish absent frames, decode errors and excessive skew. Qualify optional accelerators separately. |
 | Disk full, writer failure, unknown receipt | Stop starting trials. Preserve logs, staging and journal. Check the actual mount/free space; do not remove locks, retry save blindly or restart services. |
-| VR or Thor unreachable on a new network | Use an address reachable from the headset; test the Thor route from the robot. Permit only approved ports on trusted networks. Do not reuse another robot's IP, credentials or control profile. |
+| Headset or publisher unreachable | Check headset HTTPS and publisher SSH/TLS endpoints separately. |
 | Updating an existing robot | Wait for Q/finalization, record the old SHA, check for writers and local changes. Run the workstation wizard in `--mode upgrade`. Stop on divergence; do not hard-reset, hot-swap or mirror-delete a data volume. |
 
 Next: [Operation and all four modes](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md).

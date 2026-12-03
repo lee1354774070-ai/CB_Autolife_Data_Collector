@@ -18,8 +18,8 @@ from types import FrameType
 import cv2
 import numpy as np
 
-from camera_config import HAND_CAMERA_SPECS, SHM_METADATA_FORMAT, HandCameraSpec
-from shm_camera import PIXEL_FORMAT_MJPEG
+from collector.sensors.camera_config import HAND_CAMERA_SPECS, SHM_METADATA_FORMAT, HandCameraSpec
+from collector.sensors.shm_camera import PIXEL_FORMAT_MJPEG
 
 # SDK-compatible little-endian metadata layout: timestamp_ns (int64), then
 # width, height, channels, pixel format, and image byte count (five int32s).

@@ -49,12 +49,12 @@ nvJPEG使用GPU辅助解码，部分JPEG工作仍在CPU；本工具还需要把R
 ```bash
 conda activate lerobot
 # 使用真实相机JPEG样本，只读文件，不连接机器人或发布ROS
-python scripts/benchmark_jpeg_decoding.py \
+python tools/diagnostics/benchmark_jpeg_decoding.py \
   --jpeg /path/left.jpg /path/right.jpg --hz 30 --iterations 300 --runs 1 \
   --output /path/new_jpeg_benchmark.json
 
 # 无样本时用合成图像做功能/性能对比
-python scripts/benchmark_jpeg_decoding.py --width 640 --height 480 --runs 3
+python tools/diagnostics/benchmark_jpeg_decoding.py --width 640 --height 480 --runs 3
 ```
 
 输出包含每批CPU时间、端到端平均/P95/P99/最大耗时、30Hz单核占用估算、超期次数、像素差异及PyTorch显存计数。显存计数不包含CUDA上下文和nvJPEG内部申请；CPU数字也不包含视觉服务或整个Collector。
@@ -63,6 +63,6 @@ python scripts/benchmark_jpeg_decoding.py --width 640 --height 480 --runs 3
 
 ## 验证范围
 
-当前合并版本的测试记录见[验证范围](VALIDATION.md)，命令见[测试指南](../ROBOT300_TESTING_zh.md)。四种模式的合成状态/图像与控制事件回归，不代表真实手柄、硬件编码器性能或DAgger运动验收。旧版本的过程记录保留在Git历史，不作为当前版本的验收结论。
+当前合并版本的测试记录见[验证范围](VALIDATION.md)，命令见[测试指南](VALIDATION.md)。四种模式的合成状态/图像与控制事件回归，不代表真实手柄、硬件编码器性能或DAgger运动验收。旧版本的过程记录保留在Git历史，不作为当前版本的验收结论。
 
 参考：[torchvision decode_jpeg](https://docs.pytorch.org/vision/0.26/generated/torchvision.io.decode_jpeg.html)、[NVIDIA nvJPEG](https://docs.nvidia.com/cuda/nvjpeg/)。

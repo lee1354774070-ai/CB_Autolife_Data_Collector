@@ -65,37 +65,7 @@ SUBTASKS_JSON='["Pick up the towel with the right hand","Pass it to the left han
 bash start_lerobot_official_collect.sh hotel_towel_stages
 ```
 
-**DAgger 纠错 `dagger`。** 不是原厂 App：使用审核过的 V4 增量控制和匹配的 Thor baseline/frame 服务，头显浏览器连接本站机器人 HTTPS 端口（默认 8447）。先核对机型、URDF、控制权、token、模型、任务姿态；没有这些条件，停留在前面三种模式。固定控制输入为21维关节和三路 RGB。额外录制的数据不改变模型控制维度。
-
-机器人终端填写本站已审核值。`DAGGER_RESET_PLAN` 必须属于本机；自由文本还需显式选择对应的夹爪阶段和姿态。新 SDK 相机明确指定 `IMAGE_SOURCE=alshm`，旧接口指定 `shm`。以下最后一条仅做**只读预检**。
-
-```bash
-read -rp 'Reviewed profile (s2_v2_2/s3_v3_1): ' DAGGER_ROBOT_PROFILE
-read -rp 'Thor service URL: ' DAGGER_SERVER_URL
-read -rp 'Private token file on robot: ' DAGGER_TOKEN_FILE
-read -rp 'Robot-specific reset plan path: ' DAGGER_RESET_PLAN
-read -rp 'Reviewed pose name: ' DAGGER_RESET_POSE
-read -rp 'Trained task instruction: ' TASK_TEXT
-read -rp 'Task gripper phase (pick/place/continuous): ' DAGGER_GRIPPER_PHASE
-read -rp 'Verified camera source (alshm/shm): ' IMAGE_SOURCE
-export DAGGER_ROBOT_PROFILE DAGGER_SERVER_URL DAGGER_TOKEN_FILE DAGGER_RESET_PLAN
-export DAGGER_RESET_POSE TASK_TEXT DAGGER_GRIPPER_PHASE IMAGE_SOURCE
-export COLLECTOR_MODE=dagger DAGGER_BACKEND=owned ACTION_MODE=joint
-export WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0 WITH_DEPTH=0 DAGGER_PUBLISH=0
-bash start_lerobot_official_collect.sh corrections --check
-```
-
-检查通过后，同一终端执行 `bash start_lerobot_official_collect.sh corrections` 进入不发布硬件指令的会话。它与只读 `--check` 不同：实际启动有资源和控制冲突检查，可能正常退出已核实空闲的竞争模块，须在获准窗口进行。真实控制只在现场确认安全、急停可用并单独授权后，退出无发布会话，再用 `DAGGER_PUBLISH=1` 启动。**不要让两个控制器同时运行。** `DAGGER_BACKEND=attach` 只连已匹配的兼容宿主，Q 只断开客户端，不能通过 attach 更改宿主的录制配置。
-
-| DAgger 操作 | VR / 终端 |
-|---|---|
-| 开始；人工接管 | A / 终端 C；任一 Grip 新按下立即接管，不自动交还。面键不需要双 Grip。 |
-| 确认任务成功并保存 | B / 终端 A；这是人工结果确认，不代表自动验收。 |
-| 任务失败但数据有效，保存 | Y 长按满 1 秒 / 终端 K。 |
-| 丢弃，不保存 | 短按松 Y / 终端 X 或 D。 |
-| 复位；退出 | X / 终端 R 仅在条件允许时（可能运动）；终端 F 封口、Q 退出。先明确处理未决条目。 |
-
-换回原厂模式请新开 SSH 终端并从第 1 步开始，避免继承 DAgger 的参数。
+**DAgger 纠错。** 单独启动本机 V4 网关，用 `COLLECTOR_MODE=dagger ACTION_MODE=joint` 开始连续录制。无需模型服务器，任一 Grip 立即接管，松开保持，正常结束后由原发布者重新规划。参见[网关、手柄和外部设备接入](DAGGER_GATEWAY_zh.md)。
 
 ## 4. 保存、续录和多任务
 
@@ -121,8 +91,8 @@ DS="$OUTPUT_BASE_DIR/hotel_water/dataset"
 python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/meta/info.json"
 "$LEROBOT_PY" collector_control.py summary --dataset-root "$DS"
 "$LEROBOT_PY" collector_control.py sync-report --sync-log "$DS/sync_log.jsonl"
-"$LEROBOT_PY" extract_first_frames.py --help
-"$LEROBOT_PY" convert_dataset.py --help
+"$LEROBOT_PY" -m tools.data.extract_first_frames --help
+"$LEROBOT_PY" -m tools.data.convert_dataset --help
 ```
 
-历史视频可用 `extract_first_frames.py` 补提缺失首帧。已录 EEF 的数据可用 `convert_dataset.py` 对 state/action 各自选择 `joint`、`eef`、`eef+gripper` 或 `all`；输出必须是全新的非嵌套目录。不会凭空生成未录的位姿。首次交付或设备变更后，按[部署验收](NEW_ROBOT_DEPLOYMENT_zh.md)对实际文件复核。
+历史视频可用 `tools/data/extract_first_frames.py` 补提缺失首帧。已录 EEF 的数据可用 `tools/data/convert_dataset.py` 对 state/action 各自选择 `joint`、`eef`、`eef+gripper` 或 `all`；输出必须是全新的非嵌套目录。不会凭空生成未录的位姿。首次交付或设备变更后，按[部署验收](NEW_ROBOT_DEPLOYMENT_zh.md)对实际文件复核。

@@ -17,9 +17,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from cli_help import show_requested_parameter_help
+from collector.cli_help import show_requested_parameter_help
 from collector_control import SessionPaths, format_status, process_is_running, read_recorder_pid, run_command
-from vr_feedback import feedback_packet
+from collector.teleoperation.feedback import feedback_packet
 
 
 FACE_BUTTONS = {("r", 4): "start", ("r", 5): "save", ("l", 4): "reset", ("l", 5): "discard"}
@@ -547,7 +547,7 @@ def main():
                         log=lambda text: print(text, flush=True), debug_input=args.debug_input,
                         reset_supported=not args.topic.startswith("/control_topic_"),
                         feedback=lambda event: feedback_pub.publish(String(data=json.dumps(feedback_packet(event)))))
-    from vr_reset import GuardedReset
+    from collector.teleoperation.reset import GuardedReset
     reset = GuardedReset(node, args.reset_prefix,
                          lambda: session.grips_released and session.last_input is not None
                          and time.monotonic() - session.last_input < session.input_timeout, cancel,

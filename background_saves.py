@@ -16,7 +16,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from episode_storage import EpisodeStore, durable_json, sync_dir
+from collector.storage.episode_storage import EpisodeStore, durable_json, sync_dir
 
 
 class BackgroundSaves:
@@ -315,8 +315,8 @@ def encode_job(root, job, lock_fd):
                 buffer[key] = np.asarray(buffer[key], dtype=feature['dtype'])
     ds.writer.episode_buffer = buffer
     started = time.monotonic()
-    from first_frames import stage_first_frames
-    from video_encoding import HardwareVideoEncoder, accelerated_rgb_encoding
+    from collector.storage.first_frames import stage_first_frames
+    from collector.storage.video_encoding import HardwareVideoEncoder, accelerated_rgb_encoding
     encoder = HardwareVideoEncoder(**options['hardware_rgb']) if options.get('hardware_rgb') else None
     stage_first_frames(ds, path, expected)
     # The hardware adapter overrides this writer instance, so it must not be
@@ -326,7 +326,7 @@ def encode_job(root, job, lock_fd):
     ds.finalize()
     repair = spec['receipt'].get('jpeg_frame_fill')
     if repair is not None:
-        from jpeg_frame_fill import write_fill_manifest
+        from collector.sensors.jpeg_frame_fill import write_fill_manifest
         write_fill_manifest(path, expected, n, repair)
     if encoding_receipt is not None:
         encoding_receipt.update(episode_index=expected, frames=n, fps=info['fps'])

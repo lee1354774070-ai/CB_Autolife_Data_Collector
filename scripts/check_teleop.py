@@ -11,7 +11,7 @@ if __package__ in (None, '') and '__file__' in globals():
 
 import numpy as np
 
-from robot_schema import BASE_GROUPS, LEFT_ARM, RIGHT_ARM, RobotSchema
+from collector.schema.robot_schema import BASE_GROUPS, LEFT_ARM, RIGHT_ARM, RobotSchema
 from vr_collector_control import decode_controls
 
 

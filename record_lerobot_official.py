@@ -40,7 +40,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from typing import Any
 
-from recorder_config import TOPIC_NODE_ID, parse_args
+from collector.recorder_config import TOPIC_NODE_ID, parse_args
 from collector_pc_speech import emit_receipt
 
 # Validate standalone invocations (including help) before any ROS/ML imports.
@@ -68,27 +68,27 @@ from rclpy.qos import QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from camera_config import CAMERA_SPECS, COLLECTION_HEIGHT, COLLECTION_WIDTH, DEFAULT_DEPTH_CAMERA_TOPICS
-from robot_schema import RobotSchema, build_robot_schema, parse_gripper_command
-from dagger_labels import (
+from collector.sensors.camera_config import CAMERA_SPECS, COLLECTION_HEIGHT, COLLECTION_WIDTH, DEFAULT_DEPTH_CAMERA_TOPICS
+from collector.schema.robot_schema import RobotSchema, build_robot_schema, parse_gripper_command
+from dagger.labels import (
     DaggerLabels, features_for_actions as dagger_features, timestamp_ns as dagger_timestamp_ns,
     validate_features as validate_dagger_features, success_annotation,
 )
-from episode_storage import EpisodeStore, StorageBudget, StorageLimitError
-from first_frames import stage_first_frames
-from eef_schema import (
+from collector.storage.episode_storage import EpisodeStore, StorageBudget, StorageLimitError
+from collector.storage.first_frames import stage_first_frames
+from collector.schema.eef_schema import (
     EEF_NAMES, SCHEMA_PATH, EefSyncError, capture_schema, parse_eef_pose,
     synchronized_pose, validate_layout,
 )
 from subtask_annotations import (
     SUBTASK_FEATURE, SubtaskAnnotations, check_pending_annotations, prepare_annotation,
 )
-from shm_camera import (
+from collector.sensors.shm_camera import (
     EPOCH_NS_MAX, EPOCH_NS_MIN, ShmCameraReader, frame_to_hwc, read_shm_frame, read_shm_metadata, shm_timestamp_sec,
 )
-from jpeg_decoding import JpegFailureDiagnostics, decode_camera_jpegs, is_bad_jpeg_error, isolate_bad_jpeg, select_jpeg_decoder
-from jpeg_frame_fill import JpegFrameFill, write_fill_manifest
-from time_sync import (
+from collector.sensors.jpeg_decoding import JpegFailureDiagnostics, decode_camera_jpegs, is_bad_jpeg_error, isolate_bad_jpeg, select_jpeg_decoder
+from collector.sensors.jpeg_frame_fill import JpegFrameFill, write_fill_manifest
+from collector.sensors.time_sync import (
     camera_sample_for_adjacent_frames,
     frame_interval_error_ratio,
     latest_at_or_before,
@@ -99,7 +99,7 @@ from time_sync import (
     telemetry_timestamps,
     surrounding_samples,
 )
-from video_encoding import accelerated_rgb_encoding, select_encoder, validate_resume_encoding
+from collector.storage.video_encoding import accelerated_rgb_encoding, select_encoder, validate_resume_encoding
 
 
 @dataclass
@@ -315,7 +315,6 @@ class OfficialLeRobotRecorder(Node):
         super().__init__("official_lerobot_recorder")
         self.args = args
         self.subtasks = SubtaskAnnotations(args.subtasks)
-        self.dagger_progress_future = None
         # Only an unresolved publication latches the session. Ordinary write
         # failures invalidate the private workspace, which can be discarded.
         self.background_saves = None
@@ -550,8 +549,8 @@ class OfficialLeRobotRecorder(Node):
         if (enabled_force or enabled_tactile) and self.hand_sensors is None:
             if not self.state_buffer:
                 raise RuntimeError("Hand sensor capture requires a complete joint-state packet first")
-            from hand_sensors import AGILE_STATUS_NORMAL, HandSensorCapture
-            from tactile_limit import TactileEvents
+            from collector.sensors.hand_sensors import AGILE_STATUS_NORMAL, HandSensorCapture
+            from collector.sensors.tactile_limit import TactileEvents
             sensor_hz = 2 * self.args.fps
             if self.args.tactile_event_threshold_n is not None:
                 self.tactile_events = TactileEvents(self.args.tactile_event_threshold_n,
@@ -565,9 +564,9 @@ class OfficialLeRobotRecorder(Node):
         if not self.state_buffer:
             raise RuntimeError('Image capture requires a complete joint-state packet first')
         if getattr(self.args, "image_source", "shm") == "alshm":
-            from alshm_camera import AlshmCameraReader
+            from collector.sensors.alshm_camera import AlshmCameraReader
             if self.args.fps == 30 and "rgbd_head_color" in self.args.cameras:
-                from s3_camera_cadence import acquire
+                from collector.sensors.s3_camera_cadence import acquire
                 self.head_cadence = acquire(self.get_logger())
             self.alshm_reader = AlshmCameraReader(self.args.cameras, logger=self.get_logger())
         self.jpeg_decoder = select_jpeg_decoder(
@@ -1246,7 +1245,7 @@ class OfficialLeRobotRecorder(Node):
         )
 
         self._load_existing_task_counts()
-        from episode_storage import AsyncTextLog
+        from collector.storage.episode_storage import AsyncTextLog
         self.sync_log = AsyncTextLog(Path(self.args.output_dir) / "sync_log.jsonl")
         if self.background_saves:
             self.background_saves.start()
@@ -1282,7 +1281,7 @@ class OfficialLeRobotRecorder(Node):
             self._write_command_status("ready", True, None, message="DAgger recorder initialized; no episode started")
 
     def _open_episode_dataset(self) -> None:
-        from dagger.capture_image_writer import CaptureImageWriter
+        from collector.storage.image_writer import CaptureImageWriter
         background = getattr(self, 'background_saves', None)
         if background:
             if background.pending >= background.limit or background.error:
@@ -1314,12 +1313,6 @@ class OfficialLeRobotRecorder(Node):
         """Join writes before deleting a workspace, including a failed first row."""
         if self.dataset is None:
             return
-        if self.dagger_progress_future is not None:
-            try:
-                self.dagger_progress_future.result()
-            except Exception as exc:
-                self.get_logger().warn(f"temporary progress receipt failed: {exc}")
-            self.dagger_progress_future = None
         writer = self.dataset.writer
         image_writer = writer.image_writer
         if image_writer is not None:
@@ -1602,9 +1595,6 @@ class OfficialLeRobotRecorder(Node):
                     self._invalidate_episode('sync_log_write_failed', time.time(), detail=str(exc))
                     return
             self.dataset.writer.image_writer.check()
-            if self.dagger_progress_future is not None and self.dagger_progress_future.done():
-                self.dagger_progress_future.result()
-                self.dagger_progress_future = None
             self.storage_budget.check()
             self._record_frame()
         except Exception as exc:
@@ -1902,14 +1892,6 @@ class OfficialLeRobotRecorder(Node):
                     f"{fill_record['frame_index']}, source minus reference {fill_record['source_minus_anchor_ms']:+.3f} ms")
         if dagger is not None:
             dagger.expert_frames += int(any(labels["dagger.action_train_mask"]))
-            if (self.current_episode_frames % 15 == 0 and
-                    (self.dagger_progress_future is None or self.dagger_progress_future.done())):
-                if self.dagger_progress_future is not None:
-                    self.dagger_progress_future.result()
-                self.dagger_progress_future = self.mark_status_writer.submit(
-                    write_json_atomic, Path(self.args.output_dir).parent / ".dagger_progress.json",
-                    {"trial_id": dagger.trial_id, "frames": self.current_episode_frames + 1,
-                     "expert_frames": dagger.expert_frames, "wall_time": now})
         for camera_name, image_sample in matched_images.items():
             self._consume_image_sample(camera_name, image_sample)
         self.last_reference_stamp_sec = anchor_sec
@@ -2327,9 +2309,6 @@ class OfficialLeRobotRecorder(Node):
         return True
 
     def _check_save_storage(self, *, wait_for_images):
-        if self.dagger_progress_future is not None:
-            self.dagger_progress_future.result()
-            self.dagger_progress_future = None
         if wait_for_images:  # Background publication owns and drains its own image writer.
             self.dataset.writer.image_writer.wait_until_done()
         self.storage_budget.refresh()
@@ -2547,7 +2526,7 @@ class OfficialLeRobotRecorder(Node):
             request_id = parts[1] if len(parts) >= 2 else None
             metadata = None
             if command == "guarded_start":
-                from tactile_limit import reject_unverified_factory_limit
+                from collector.sensors.tactile_limit import reject_unverified_factory_limit
                 try:
                     if len(parts) != 3:
                         raise ValueError("missing request ID or tactile limit")

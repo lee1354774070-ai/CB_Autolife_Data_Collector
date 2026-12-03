@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tactile_limit import positive_limit
+from collector.sensors.tactile_limit import positive_limit
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,7 @@ def process_is_running(pid: int) -> bool:
 
 
 def send_fifo_command(fifo_path: Path, command: str, request_id: str | None = None, *,
-                      start_limit_n: float | None = None) -> None:
+                      start_limit_n: float | None = None, outcome: dict | None = None) -> None:
     """Send one atomic command, never append to a mistaken file or retry it."""
 
     if not fifo_path.exists():
@@ -120,6 +120,10 @@ def send_fifo_command(fifo_path: Path, command: str, request_id: str | None = No
     if request_id is not None and (not request_id or any(c.isspace() for c in request_id)):
         raise RuntimeError("Request ID must be one nonempty token")
     suffix = ""
+    if outcome is not None:
+        if command != "save" or not request_id:
+            raise ValueError("Task outcome requires an acknowledged save")
+        suffix = " " + json.dumps(outcome, separators=(",",":"), allow_nan=False)
     if start_limit_n is not None:
         if command != "start" or not request_id:
             raise RuntimeError("A per-episode tactile limit requires an acknowledged start")
