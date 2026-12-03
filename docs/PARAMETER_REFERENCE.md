@@ -24,7 +24,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `OUTPUT_BASE_DIR` | `$HOME/collector_data` on the robot | No NAS needed. Site/env overrides the fallback. Output is `<parent>/<task_name>/dataset` with sibling `logs/`. Factory configuration is forbidden. | · |
 | `SUBTASKS_JSON` | `[]` | Ordered JSON array of stage strings. Must be nonempty in explicit subtask mode and empty in other explicit modes. | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | Physical number. Factory launcher uses numeric hostname suffix or 283; DAgger resolution otherwise falls back to 300. Always set explicitly on a new robot. | · |
-| `ROBOT_TYPE` | `autolife_s1*` | Dataset label, autolife_s3 for S3. Does not convert kinematics or payloads. DAgger checks model/profile consistency. | `--robot-type` |
+| `ROBOT_TYPE` | `autolife_s2*` | Only `autolife_s2` and `autolife_s3`. When appending episodes it must match `meta/info.json` exactly. Does not change state/action or the DAgger control profile. | `--robot-type` |
 | `ROS_DOMAIN_ID` | `0` | Vendor DDS domain; also used in topic suffixes. Not the robot ID. | · |
 | `RMW_IMPLEMENTATION` | `rmw_cyclonedds_cpp` | Local ROS middleware; must match the site. DAgger uses CycloneDDS. | · |
 | `COLLECT_CYCLONEDDS_URI` | `auto` | Collector-specific CycloneDDS XML/URI. Overrides CYCLONEDDS_URI; default is robot-local loopback. | · |
@@ -137,7 +137,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `DAGGER_TOKEN_FILE` | `/home/ubuntu/.config/autolife_hg_dagger/groot_server.token` | Robot-local auth token file. Use the site path, restrict access and never commit it. | · |
 | `GROOT_REMOTE_TOKEN` | `unset` | Compatibility auth token. If nonempty overrides the token file. Prefer a file to avoid exposure or stale overrides. | · |
 | `DAGGER_ROBOT_PROFILE` | `auto*` | Only s2_v2_2 and s3_v3_1. An explicit S3 label can select S3; legacy 300 has an S2 fallback. Set explicitly and verify against Thor. | · |
-| `DAGGER_ROBOT_DESCRIPTION_ROOT` | `SDK descriptions/autolife_s1*` | S3 vendor description root with reviewed robot_v3_1 URDF and matching SRDF. S2 uses bundled files. Override nonstandard installation paths here. | · |
+| `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 vendor SDK directory](../dagger/robot_profile.py) | Directory containing the reviewed `urdfs/robot_v3_1.urdf` and `srdfs/robot_v3_1.srdf`. S2 uses bundled files. Override nonstandard S3 installation paths here. | · |
 | `DAGGER_DEPENDENCY_ROOT` | `teleop_snapshot/` | Reviewed V4 dependency parent; validates hashes and uses a private runtime copy. | · |
 | `DAGGER_TOOLS_ROOT` | `auto*` | Legacy Tools root; standalone fallback /home/ubuntu/Autolife_VLA_Tools. The health probe does not require installing the full Tools tree. | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | Recorder CPU affinity. 12-19 is site-specific, not a universal setting. Otherwise chosen from available CPUs; leave capacity for control. | · |

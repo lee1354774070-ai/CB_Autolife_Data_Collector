@@ -114,10 +114,11 @@ COLLECTOR_MODE=keyboard TASK_TEXT='Put the water bottle in the box.' \
 bash start_lerobot_official_collect.sh hotel_water
 ```
 
-停录后检查与导出（只对源数据完整、无写入者的数据集操作）：
+录制与后台写入全部结束后，检查完整数据集。下次续录前，确认其中保存的 `robot_type` 与本次采集的机型一致。
 
 ```bash
 DS="$OUTPUT_BASE_DIR/hotel_water/dataset"
+python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/meta/info.json"
 "$LEROBOT_PY" collector_control.py summary --dataset-root "$DS"
 "$LEROBOT_PY" collector_control.py sync-report --sync-log "$DS/sync_log.jsonl"
 "$LEROBOT_PY" extract_first_frames.py --help

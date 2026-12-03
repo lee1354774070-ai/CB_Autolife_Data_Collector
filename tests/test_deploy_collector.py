@@ -106,8 +106,28 @@ class ReleaseTests(unittest.TestCase):
             branch, ref, sha, _ = choice
             return dict(self.req,mode='upgrade',target_branch=branch,source_ref=ref,sha=sha)
 
+    def test_s2_install_upgrade_and_rejection_of_unknown_models(self):
+        self.req['model'] = 's2'
+        self.apply()
+        self.assertEqual(target.site(self.config)[0]['ROBOT_TYPE'], 'autolife_s2')
+        upgrade = dict(self.req, mode='upgrade', sha=self.commit('upgrade'))
+        self.apply(upgrade)
+        self.assertEqual(target.checkout(self.dest)['sha'], upgrade['sha'])
+        invalid = self.config.read_bytes().replace(b'ROBOT_TYPE=autolife_s2', b'ROBOT_TYPE=unknown')
+        self.config.write_bytes(invalid)
+        with self.assertRaisesRegex(ValueError, 'site.env differs .*ROBOT_TYPE'):
+            target.plan(upgrade)
+        found = dict(target.inspect_host(upgrade), interpreters=[], factory={'ROBOT_TYPE':'autolife_s2'})
+        with self.assertRaisesRegex(ValueError, 'Unsupported ROBOT_TYPE=.*unknown.*site.env'):
+            wizard.settings(Mock(), upgrade, found, False)
+        with self.assertRaisesRegex(ValueError, 'Unsupported factory chassis'):
+            wizard.settings(Mock(), self.req, dict(found, site={}, factory={'ROBOT_TYPE':'unknown'}), False)
+        self.assertEqual(self.config.read_bytes(), invalid)
+        self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+
     def test_343_switch_to_main_removes_only_previous_local_name_and_uses_named_source(self):
         self.apply()
+        self.assertEqual(target.site(self.config)[0]['ROBOT_TYPE'], 'autolife_s3')
         original_site = self.config.read_bytes()
         field = 'collector/s3-camera-640'
         command('git','-C',self.dest,'switch','-c',field)

@@ -36,7 +36,7 @@ python3 scripts/deploy_collector.py --shell
 
 [每一步怎么填](docs/NEW_ROBOT_DEPLOYMENT_zh.md#wizard) · [新机器人](docs/NEW_ROBOT_DEPLOYMENT_zh.md#new-robot) · [老机升级](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-robot) · [换电脑或网络，仅恢复 SSH](docs/NEW_ROBOT_DEPLOYMENT_zh.md#existing-access) · [部署后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md#after-install)。
 
-> **S2 / S3 共用 `main` 和同一套采集实现**，新S3数据集设置 `ROBOT_TYPE=autolife_s3`。
+> **S2 / S3 共用 `main` 和同一套采集实现**。S2 默认使用 `autolife_s2`，S3 设置 `ROBOT_TYPE=autolife_s3`。首次录制使用新目录，下次用同一机型、数据配置和帧率启动同一目录即可续采。
 > 无需S3专用推理预览或模型转换工具；EEF采集与转换继续保留。DAgger需另行核对机器人型号、控制接口并完成现场验收。
 
 统一入口：`start_lerobot_official_collect.sh`。支持键盘、单人 VR、子任务标注和 DAgger，
@@ -291,7 +291,7 @@ GPU路径要求 `COLLECT_VCODEC=h264`，不同时设置 `VIDEO_CRF/VIDEO_PRESET`
 | 参数 | 默认值 | 功能及注意事项 |
 |---|---|---|
 | `DAGGER_ROBOT_PROFILE` | 300默认`s2_v2_2` | 支持`s2_v2_2`、`s3_v3_1`；其他编号须明确型号，`ROBOT_TYPE=autolife_s3`也可选择S3。型号不是由编号猜测。 |
-| `DAGGER_ROBOT_DESCRIPTION_ROOT` | S3的SDK descriptions/autolife_s1目录 | S3使用已审查的`robot_v3_1.urdf`和对应SRDF；模型描述哈希不符时拒绝启动，需复核校准。 |
+| `DAGGER_ROBOT_DESCRIPTION_ROOT` | S3 原厂 SDK 模型描述目录 | S3 使用已审查的 `urdfs/robot_v3_1.urdf` 和 `srdfs/robot_v3_1.srdf`；模型描述哈希不符时拒绝启动，需复核校准。 |
 | `DAGGER_BACKEND` | `owned` | `owned` 启动并管理一套独占宿主；`attach` 仅连接已有**兼容**宿主，不创建/替换控制器。详见模式示例。 |
 | `DAGGER_PUBLISH` | `0` | 0不发布硬件动作；1允许用户按键触发推理控制/复位。设1本身不会自动开始，但A/C、X/R可能产生真实运动。 |
 | `DAGGER_SERVER_URL` | 统一入口无默认，必填 | Thor服务URL，例如 `http://192.168.8.224:8777`。IP/端口是部署示例，以当前服务为准；不支持旧SOMA/Outcome协议。 |
@@ -321,7 +321,7 @@ DAgger在未显式设置时使用 `WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0 W
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `ROBOT_ID` | 主机名末尾数字，否则283 | 生成机器人话题后缀；在 `autolife-robot-300` 上为300。不要混淆IP和机器人编号。DAgger另需匹配`DAGGER_ROBOT_PROFILE`。 |
-| `ROBOT_TYPE` | `autolife_s1` | 新数据集的机器人类型标签；S3显式设置`autolife_s3`。不改变关节顺序、单位或控制方式，也不把S3坐标转换成S2。旧数据续录不会自动改标签。 |
+| `ROBOT_TYPE` | `autolife_s2` | 只接受 `autolife_s2` 或 `autolife_s3`。续录时必须与 `meta/info.json` 中的机型一致。不改变关节顺序、单位或控制方式。 |
 | `ROS_DOMAIN_ID` | `0` | ROS通信域，必须与机器人服务一致；不是机器人编号。DAgger接受0～232，并据此生成话题后缀。 |
 | `RMW_IMPLEMENTATION` | `rmw_cyclonedds_cpp` | ROS中间件；本工具当前使用CycloneDDS本机通信配置。 |
 | `ROBOT_PY` | `/home/ubuntu/miniconda3/envs/robot_env/bin/python` | 相机生产/桥接、普通VR辅助程序解释器。 |

@@ -1128,7 +1128,7 @@ class OfficialLeRobotRecorder(Node):
             self.args, {(sample.width, sample.height) for sample in active.values()
                         if not sample.is_depth_map}, self.get_logger())
         output_dir = Path(self.args.output_dir)
-        self.episode_store = EpisodeStore(output_dir)
+        self.episode_store = EpisodeStore(output_dir, robot_type=self.args.robot_type)
         if not getattr(self.args, 'background_save', False) and any((output_dir / '.collector-queue').glob('*/job.json')):
             raise RuntimeError('Pending background saves exist; restart with BACKGROUND_SAVE=1 to recover before synchronous rollback')
         recovered = self.episode_store.recover()

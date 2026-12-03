@@ -20,6 +20,7 @@ from camera_config import (
 )
 from cli_help import show_requested_parameter_help
 from recording_paths import guard_recording_paths
+from robot_labels import ROBOT_TYPES, S2_LABEL, check_robot_type
 from subtask_annotations import parse_subtasks
 from tactile_limit import EVENT_OPTION, OPTION as TACTILE_LIMIT_ENV, event_threshold, reject_unverified_factory_limit
 
@@ -108,8 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
         help='Ordered subtask texts as a JSON array. Empty [] disables annotation. Example: \'["pick", "place"]\'.',
     )
     parser.add_argument(
-        "--robot-type", default=os.environ.get("ROBOT_TYPE", "autolife_s1"),
-        help="Robot type label stored in LeRobot metadata; it does not change ROS topics.",
+        "--robot-type", choices=ROBOT_TYPES, default=os.environ.get("ROBOT_TYPE", S2_LABEL),
+        help="Dataset chassis label. To resume, use the exact label already in meta/info.json. Does not change ROS topics.",
     )
     parser.add_argument(
         "--fps", type=int, default=30,
@@ -342,6 +343,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.gripper_tactile_limit_n is None:
         args.gripper_tactile_limit_n = os.environ.get(TACTILE_LIMIT_ENV)
     try:
+        check_robot_type(args.robot_type)  # argparse choices do not validate a default supplied by the environment.
         guard_recording_paths(args.output_dir)
         if args.gripper_tactile_limit_n is not None:
             reject_unverified_factory_limit(args.gripper_tactile_limit_n)

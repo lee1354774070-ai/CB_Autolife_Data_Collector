@@ -337,7 +337,7 @@ def plan(req):
     helper = req["helper"]
     if helper:
         require(absolute(helper).is_file() and os.access(helper, os.X_OK), "Factory helper Python is missing/not executable.")
-    values = dict(ROBOT_ID=req["robot_id"], ROS_DOMAIN_ID=req["domain"], ROBOT_TYPE={"s2":"autolife_s1","s3":"autolife_s3"}[req["model"]],
+    values = dict(ROBOT_ID=req["robot_id"], ROS_DOMAIN_ID=req["domain"], ROBOT_TYPE=f"autolife_{req['model']}",
                   OUTPUT_BASE_DIR=str(data), LEROBOT_PY=str(py))
     if host["site_digest"] is None:
         values["START_HAND_PRODUCER"] = "0"

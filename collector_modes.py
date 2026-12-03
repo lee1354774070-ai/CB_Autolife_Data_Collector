@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 
+from robot_labels import S2_LABEL, check_robot_type
 from subtask_annotations import parse_subtasks
 from tactile_limit import EVENT_OPTION, OPTION, event_threshold, reject_unverified_factory_limit
 
@@ -42,6 +43,7 @@ def main() -> None:
     parser.add_argument("--subtasks-json", default="[]")
     args = parser.parse_args()
     try:
+        check_robot_type(os.environ.get("ROBOT_TYPE", S2_LABEL))
         subtasks = parse_subtasks(args.subtasks_json)
         mode, vr_control = resolve_mode(args.mode, args.vr_control, subtasks)
         if OPTION in os.environ:

@@ -259,20 +259,31 @@ class StorageBudget:
 
 class EpisodeStore:
     """Single-writer, same-filesystem episode workspace and recovery journal."""
-    def __init__(self, root):
+    def __init__(self, root, *, robot_type=None):
         self.root = Path(root).resolve()
+        self.work = self.root / '.collector-work'
+        self.journal = self.root / '.collector-commit.json'
         self.root.parent.mkdir(parents=True, exist_ok=True)
         self._lock = (self.root.parent / ('.' + self.root.name + '.collector.lock')).open('a+')
         try:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if robot_type is not None:
+                # An interrupted metadata swap may have moved the previous meta into the workspace.
+                paths = [self.root / 'meta/info.json']
+                if self.journal.exists():
+                    paths.append(self.work / 'previous-meta/info.json')
+                for path in paths:
+                    if path.exists():
+                        stored = json.loads(path.read_text()).get('robot_type')
+                        if stored != robot_type:
+                            raise RuntimeError(f"Dataset robot_type={stored!r} does not match ROBOT_TYPE={robot_type!r}. "
+                                               "Use a new dataset directory; existing data was not changed.")
         except BlockingIOError:
             self._lock.close()
             raise RuntimeError('dataset already owned by another collector') from None
         except BaseException:
             self._lock.close()
             raise
-        self.work = self.root / '.collector-work'
-        self.journal = self.root / '.collector-commit.json'
 
     def recover(self):
         if self.journal.exists():

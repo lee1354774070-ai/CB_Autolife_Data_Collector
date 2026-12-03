@@ -382,10 +382,17 @@ def select_storage(conn, req, host, advanced):
 def settings(conn, req, host, advanced):
     saved, envs, probes, factory = host["site"], host["envs"], host["interpreters"], host["factory"]
     base = Path(host["base"])
-    models = {"autolife_s1":"s2", "autolife_s2":"s2", "autolife_s3":"s3", "s2":"s2", "s3":"s3",
-              "s2_v2_2":"s2", "s3_v3_1":"s3"}
-    model_hint = models.get((factory.get("ROBOT_TYPE") or factory.get("DAGGER_ROBOT_PROFILE") or "").lower())
-    model = models.get(saved.get("ROBOT_TYPE")) or model_hint
+    labels = {"autolife_s2":"s2", "autolife_s3":"s3"}
+    site_type = saved.get("ROBOT_TYPE")
+    if site_type is not None and site_type not in labels:
+        raise ValueError(f"Unsupported ROBOT_TYPE={site_type!r} in ~/.config/autolife_collector/site.env. "
+                         "Check the chassis and set autolife_s2 or autolife_s3 before upgrading.")
+    models = {**labels, "s2":"s2", "s3":"s3", "s2_v2_2":"s2", "s3_v3_1":"s3"}
+    factory_type = factory.get("ROBOT_TYPE") or factory.get("DAGGER_ROBOT_PROFILE")
+    model_hint = models.get((factory_type or "").lower())
+    if factory_type and not model_hint:
+        raise ValueError(f"Unsupported factory chassis {factory_type!r}. Verify the robot is S2 or S3 before deploying.")
+    model = labels.get(site_type) or model_hint
     domain = saved.get("ROS_DOMAIN_ID") or factory.get("ROS_DOMAIN_ID") or "0"
     if factory.get("ROBOT_ID") and factory["ROBOT_ID"] != req["robot_id"]:
         raise ValueError("Factory robot ID disagrees with target.")

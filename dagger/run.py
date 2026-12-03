@@ -30,6 +30,7 @@ from dagger.runtime_copy import prepare_copy
 from dagger.robot_profile import resolve_robot, recorder_cpus
 from dagger.compat import hand_observation_contract
 from recording_paths import data_root, guard_recording_paths
+from robot_labels import S2_LABEL, S3_LABEL
 
 
 def environment(task: str, text: str | None, source: dict[str, str], *, reset_only=False) -> dict[str, str]:
@@ -45,7 +46,7 @@ def environment(task: str, text: str | None, source: dict[str, str], *, reset_on
         raise ValueError("This GR00T DAgger adapter requires 21-D: WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0")
     robot = resolve_robot(env)
     env.update(ROBOT_ID=robot.robot_id, ROS_DOMAIN_ID=robot.domain, DAGGER_ROBOT_PROFILE=robot.model)
-    env.setdefault("ROBOT_TYPE", "autolife_s3" if robot.model == "s3_v3_1" else "autolife_s1")
+    env.setdefault("ROBOT_TYPE", S3_LABEL if robot.model == "s3_v3_1" else S2_LABEL)
     if "HG_DAGGER_RECORDER_CPUS" not in env and hasattr(os, "sched_getaffinity"):
         env["HG_DAGGER_RECORDER_CPUS"] = recorder_cpus(os.sched_getaffinity(0), robot.model)
     if not task or Path(task).name != task or task in (".", ".."):

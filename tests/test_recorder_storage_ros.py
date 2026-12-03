@@ -129,7 +129,7 @@ class RecorderStorageTest(unittest.TestCase):
         recorder.rclpy.init()
         try:
             combinations = itertools.product((False, True), (False, True), (False, True),
-                                             ('autolife_s1', 'autolife_s3'))
+                                             ('autolife_s2', 'autolife_s3'))
             for with_state, with_action, with_dagger, robot_type in combinations:
                 with self.subTest(state=with_state, action=with_action, dagger=with_dagger, robot_type=robot_type), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory) / 'dataset'
@@ -259,13 +259,58 @@ class RecorderStorageTest(unittest.TestCase):
         finally:
             recorder.rclpy.shutdown()
 
-    def test_robot_type_environment_and_explicit_argument(self):
-        with patch.dict(os.environ, {"ROBOT_TYPE": "autolife_s3"}):
-            with patch.object(sys, "argv", ["recorder", "--output-dir", "/unused"]):
-                self.assertEqual(recorder.parse_args().robot_type, "autolife_s3")
-            with patch.object(sys, "argv", ["recorder", "--output-dir", "/unused",
-                                           "--robot-type", "explicit_test"]):
-                self.assertEqual(recorder.parse_args().robot_type, "explicit_test")
+    def test_new_s2_and_s3_roots_resume_across_sync_and_background_writers(self):
+        recorder.rclpy.init()
+        try:
+            for robot_type, first_background in (('autolife_s2', False), ('autolife_s3', True)):
+                with self.subTest(robot_type=robot_type), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+                    root = Path(directory) / 'dataset'
+                    os.environ.pop('ROBOT_TYPE', None)
+                    if robot_type == 'autolife_s3':
+                        os.environ['ROBOT_TYPE'] = robot_type
+                    history = {}
+                    for index, background in enumerate((first_background, not first_background)):
+                        args = recorder.parse_args([
+                            '--output-dir', str(root), '--image-source', 'ros', '--camera', 'hand_left',
+                            '--vcodec', 'h264', '--encoder-threads', '1',
+                            '--background-save' if background else '--no-background-save'])
+                        node = recorder.OfficialLeRobotRecorder(args)
+                        def seed(t):
+                            joints = np.full(node.schema.size, index, dtype=np.float32)
+                            for stamp in (t - .005, t + .005):
+                                node.state_buffer.append(recorder.StateSample(joints, joints, stamp, stamp))
+                            node._store_image(camera_name='hand_left', image=np.zeros((32, 32, 3), np.uint8),
+                                              stamp_sec=t, received_sec=t, width=32, height=32, is_depth_map=False)
+                        try:
+                            seed(time.time())
+                            node.create_dataset()
+                            self.assertEqual(node.saved_episodes, index)
+                            self.assertEqual(node.dataset.meta.robot_type, robot_type)
+                            self.assertTrue(node.start_episode('synthetic-label-test'))
+                            start = time.time() + .1
+                            for i in range(3):
+                                t = start + i / args.fps
+                                seed(t)
+                                with patch.object(recorder.time, 'time', return_value=t + .06):
+                                    node._record_tick()
+                            self.assertEqual(node.current_episode_frames, 3, node.episode_invalid_reason)
+                            self.assertTrue(node.save_current_episode('synthetic-label-test'))
+                            if background:
+                                self.assertTrue(node._poll_background_saves(wait=True))
+                        finally:
+                            node.finish()
+                            node.destroy_node()
+                        info = json.loads((root / 'meta/info.json').read_text())
+                        self.assertEqual((info['robot_type'], info['total_episodes'], info['total_frames']),
+                                         (robot_type, index + 1, 3 * (index + 1)))
+                        for path, digest in history.items():
+                            self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), digest)
+                        if index == 0:
+                            history = {p: hashlib.sha256(p.read_bytes()).digest()
+                                       for group in ('data', 'videos') for p in (root / group).rglob('*') if p.is_file()}
+                            self.assertTrue(history)
+        finally:
+            recorder.rclpy.shutdown()
 
     def test_nonfinite_limits_and_unsafe_encoding_modes_are_rejected(self):
         for option, value in (('--max-sync-delta-sec', 'nan'), ('--image-poll-fps', 'inf'),

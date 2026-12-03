@@ -55,6 +55,7 @@ class RobotProfileTest(unittest.TestCase):
             self.assertEqual(robot.suffix, f'211_{robot_id}')
             self.assertEqual(env['ROBOT_ID'], robot_id)
             self.assertEqual(env['ROS_DOMAIN_ID'], '211')
+            self.assertEqual(env['ROBOT_TYPE'], 'autolife_s3' if model == 's3_v3_1' else 'autolife_s2')
             self.assertTrue(robot.lease_service.endswith(robot.suffix))
             self.assertTrue(robot.joint_topic.endswith(robot.suffix))
             locks.add(robot.lock_file)
@@ -64,7 +65,10 @@ class RobotProfileTest(unittest.TestCase):
     def test_invalid_identity_or_mismatched_model_rejected(self):
         for value in ({'ROBOT_ID':'../300'}, {'ROBOT_ID':'0300'}, {'ROS_DOMAIN_ID':'233'},
                       {'ROS_DOMAIN_ID':'-1'}, {'DAGGER_ROBOT_PROFILE':'guessed'},
-                      {'ROBOT_TYPE':'autolife_s3','DAGGER_ROBOT_PROFILE':'s2_v2_2'}):
+                      {'ROBOT_TYPE':'autolife_s3','DAGGER_ROBOT_PROFILE':'s2_v2_2'},
+                      {'ROBOT_TYPE':'autolife_s2','DAGGER_ROBOT_PROFILE':'s3_v3_1'},
+                      {'ROBOT_TYPE':'unknown','DAGGER_ROBOT_PROFILE':'s2_v2_2'},
+                      {'ROBOT_TYPE':'unknown'}):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 resolve_robot({'ROBOT_ID':'300', **value})
 

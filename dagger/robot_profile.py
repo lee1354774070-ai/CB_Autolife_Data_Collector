@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import socket
 
+from robot_labels import S2_LABEL, S3_LABEL, check_robot_type
 
 @dataclass(frozen=True)
 class RobotProfile:
@@ -80,9 +81,12 @@ def resolve_robot(env, *, hostname=None):
         raise ValueError("ROBOT_ID must be a positive decimal robot number")
     if not re.fullmatch(r"0|[1-9][0-9]*", domain) or int(domain) > 232:
         raise ValueError("ROS_DOMAIN_ID must be an integer in [0, 232]")
+    kind = env.get("ROBOT_TYPE")
+    if kind is not None:
+        check_robot_type(kind)
     model = env.get("DAGGER_ROBOT_PROFILE")
     if model is None:
-        if env.get("ROBOT_TYPE") == "autolife_s3":
+        if kind == S3_LABEL:
             model = "s3_v3_1"
         elif robot_id == "300":
             model = "s2_v2_2"  # Existing 300 commands remain compatible.
@@ -90,9 +94,7 @@ def resolve_robot(env, *, hostname=None):
             raise ValueError("Set DAGGER_ROBOT_PROFILE=s2_v2_2 or s3_v3_1; robot number does not identify its model")
     if model not in ("s2_v2_2", "s3_v3_1"):
         raise ValueError(f"Unsupported DAGGER_ROBOT_PROFILE: {model}")
-    kind = env.get("ROBOT_TYPE")
-    if kind and ((model == "s3_v3_1" and kind != "autolife_s3")
-                 or (model == "s2_v2_2" and kind == "autolife_s3")):
+    if kind is not None and kind != (S3_LABEL if model == "s3_v3_1" else S2_LABEL):
         raise ValueError("ROBOT_TYPE disagrees with DAGGER_ROBOT_PROFILE")
     return RobotProfile(robot_id, domain, model)
 

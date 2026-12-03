@@ -333,6 +333,24 @@ class BudgetTest(unittest.TestCase):
 
 
 class PublicationTest(unittest.TestCase):
+    def test_mismatched_or_missing_robot_type_refused_before_recovery(self):
+        for fields in ({'robot_type':'unknown'}, {'robot_type':'autolife_s3'}, {}):
+            for interrupted in (False, True):
+                with self.subTest(fields=fields, interrupted=interrupted), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / 'dataset'
+                    meta = root / ('.collector-work/previous-meta' if interrupted else 'meta')
+                    meta.mkdir(parents=True)
+                    (meta / 'info.json').write_text(json.dumps(fields))
+                    if interrupted:
+                        (root / '.collector-commit.json').write_text('{"version":1,"phase":"prepared","files":[]}')
+                    def snapshot():
+                        return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+                    before = snapshot()
+                    for _ in range(2):  # A rejected open must release the writer lock.
+                        with self.assertRaisesRegex(RuntimeError, 'Use a new dataset directory'):
+                            EpisodeStore(root, robot_type='autolife_s2')
+                    self.assertEqual(snapshot(), before)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / 'dataset'

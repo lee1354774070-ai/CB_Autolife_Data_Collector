@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from recorder_config import parse_args
 from launcher_help import RECORDER_ENV, parameters
@@ -17,6 +18,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecorderConfigTest(unittest.TestCase):
+    def test_only_canonical_robot_types_from_environment_or_cli(self):
+        base = ['--output-dir', '/unused']
+        for site, cli, expected in (
+            (None, None, 'autolife_s2'), ('unknown', None, None),
+            ('autolife_s2', None, 'autolife_s2'), ('autolife_s3', None, 'autolife_s3'),
+            ('autolife_s3', 'unknown', None), (None, 's2', None),
+            ('autolife_s3', 'autolife_s2', 'autolife_s2'),
+        ):
+            with self.subTest(site=site, cli=cli), patch.dict(os.environ):
+                if site is None:
+                    os.environ.pop('ROBOT_TYPE', None)
+                else:
+                    os.environ['ROBOT_TYPE'] = site
+                argv = base + (['--robot-type', cli] if cli else [])
+                if expected is None:
+                    with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                        parse_args(argv)
+                else:
+                    self.assertEqual(parse_args(argv).robot_type, expected)
+
     def test_episode_budget_zero_disables_only_that_limit(self):
         args = parse_args(['--output-dir', '/unused', '--max-episode-temp-gb', '0'])
         self.assertEqual(args.max_episode_temp_gb, 0)
@@ -123,6 +144,7 @@ class RecorderConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'unused'
             for task, extra in [('test', {'WITH_HEAD': 'true'}), ('test', {'WITH_DEPTH': '2'}),
+                                ('test', {'ROBOT_TYPE': 'unknown'}),
                                 ('../outside', {}), ('--unknown', {})]:
                 env = dict(os.environ, OUTPUT_BASE_DIR=str(output), COLLECTOR_MODE='keyboard',
                            VR_CONTROL='0', SUBTASKS_JSON='[]', **extra)

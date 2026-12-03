@@ -114,10 +114,11 @@ COLLECTOR_MODE=keyboard TASK_TEXT='Put the water bottle in the box.' \
 bash start_lerobot_official_collect.sh hotel_water
 ```
 
-After stopping, inspect or export a complete dataset with no active writer:
+With the writer stopped, inspect the complete dataset. Before resuming, check that its recorded `robot_type` matches the chassis you will collect on.
 
 ```bash
 DS="$OUTPUT_BASE_DIR/hotel_water/dataset"
+python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/meta/info.json"
 "$LEROBOT_PY" collector_control.py summary --dataset-root "$DS"
 "$LEROBOT_PY" collector_control.py sync-report --sync-log "$DS/sync_log.jsonl"
 "$LEROBOT_PY" extract_first_frames.py --help

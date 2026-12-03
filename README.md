@@ -48,6 +48,7 @@ Set variables **before** `bash start_lerobot_official_collect.sh`. The argument 
 
 | Setting | What it changes |
 |---|---|
+| `ROBOT_TYPE` | S2: `autolife_s2` (default). S3: `autolife_s3`. Start with a new dataset directory. To append later, reuse that directory with the same robot type, schema and FPS. |
 | `WITH_DEPTH` | Default 0: head RGB and two wrist RGB streams. 1 also records head depth. |
 | `WITH_HEAD`, `WITH_UPPER_WAIST`, `WITH_WAIST` | Add 3 head, 2 upper-waist **or** 4 full leg/waist dimensions to the 16 arm/gripper dimensions. Do not enable both waist switches. |
 | `WITH_EEF_STATE`, `WITH_EEF_ACTION` | Append measured or target dual-arm end-effector pose independently. |

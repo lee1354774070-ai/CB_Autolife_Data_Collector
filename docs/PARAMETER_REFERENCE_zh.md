@@ -24,7 +24,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `OUTPUT_BASE_DIR` | 机器人上的 `$HOME/collector_data` | 不需要 NAS；显式环境/站点路径优先。输出为 `<父目录>/<任务目录>/dataset`，`logs/` 与 `dataset/` 同级。禁止使用原厂配置目录。 | · |
 | `SUBTASKS_JSON` | `[]` | 有序 JSON 字符串数组；显式 subtask 必须非空，其他显式模式不可携带非空计划。 | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | 实际机身编号；普通启动器读主机名的数字后缀，无后缀回退 283，DAgger 自身回退 300；新机务必显式填写。 | · |
-| `ROBOT_TYPE` | `autolife_s1*` | 数据集标签，S3 设 autolife_s3；不会改写运动学或消息。DAgger 还根据 profile 校验型号。 | `--robot-type` |
+| `ROBOT_TYPE` | `autolife_s2*` | 只接受 `autolife_s2` 或 `autolife_s3`，续录时必须与 `meta/info.json` 完全一致。不改 state/action 或 DAgger 控制机型。 | `--robot-type` |
 | `ROS_DOMAIN_ID` | `0` | 与原厂发布端一致的 DDS 域，也用于话题后缀；不是机器人编号。 | · |
 | `RMW_IMPLEMENTATION` | `rmw_cyclonedds_cpp` | 本机 ROS 中间件，需与原厂兼容；DAgger 固定使用 CycloneDDS。 | · |
 | `COLLECT_CYCLONEDDS_URI` | `auto` | 采集器专用 CycloneDDS XML/路径，优先于 CYCLONEDDS_URI；都未设时采集器使用本机回环。 | · |
@@ -137,7 +137,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `DAGGER_TOKEN_FILE` | `/home/ubuntu/.config/autolife_hg_dagger/groot_server.token` | 机器人本地认证文件；设置本站路径、限制权限，不要把 token 提交 Git。 | · |
 | `GROOT_REMOTE_TOKEN` | `unset` | 兼容认证变量；非空时优先于 token 文件。优先单用文件，避免泄露或旧值覆盖。 | · |
 | `DAGGER_ROBOT_PROFILE` | `auto*` | 只支持 s2_v2_2 或 s3_v3_1。明确 S3 标签可选 S3；历史 300 有 S2 默认。新机明确指定并与 Thor 核对。 | · |
-| `DAGGER_ROBOT_DESCRIPTION_ROOT` | `SDK descriptions/autolife_s1*` | S3 机型模型描述根目录，需经审核的 robot_v3_1.urdf/SRDF；S2 使用随附模型。可覆盖厂商环境安装路径。 | · |
+| `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 原厂 SDK 目录](../dagger/robot_profile.py) | 目录内须有经审核的 `urdfs/robot_v3_1.urdf` 和 `srdfs/robot_v3_1.srdf`；S2 使用随附模型。仅在 S3 的安装路径不同时覆盖。 | · |
 | `DAGGER_DEPENDENCY_ROOT` | `teleop_snapshot/` | V4 来源根目录；启动前检查版本并使用私有运行副本，不改同事原代码。 | · |
 | `DAGGER_TOOLS_ROOT` | `auto*` | 兼容旧 Tools 根目录；独立库回退历史 /home/ubuntu/Autolife_VLA_Tools，无须为 health 检查另装全套。 | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | DAgger 录制线程 CPU 亲和性，例 12-19 仅用于已核实布局；其余按可用核选择，不应挤占控制进程。 | · |
