@@ -2,9 +2,31 @@
 
 [中文](COLLECTOR_USAGE_zh.md) · [Install and accept a new robot](NEW_ROBOT_DEPLOYMENT.md) · [All parameters and defaults](PARAMETER_REFERENCE.md)
 
-Run these commands in **Bash on the target robot** after its revision, storage, joints and three RGB streams have passed acceptance. A new terminal does not inherit a previous shell's exports. Do not accidentally start a second recorder on your workstation.
+Use an already deployed robot whose storage, joints and RGB streams have passed acceptance. Choose **one** of the following ways to launch it.
 
-## 1. Before every session
+<a id="workstation"></a>
+## From the workstation: one terminal and local speech
+
+In the repository on your Linux/macOS workstation (Python 3, OpenSSH; no ROS or LeRobot required):
+
+```bash
+python3 scripts/start_collection.py --test-speech  # optional: listen for the local test phrase, no SSH
+python3 scripts/start_collection.py
+```
+
+1. Enter the robot's current IP. Default login is `ubuntu`, port `22`. Verify the host fingerprint on first contact. A password prompt, if needed, comes from SSH. Nothing is installed or upgraded.
+2. Check hostname, robot ID, S2/S3 type, ROS domain and recording parent. Choose `keyboard`, `vr`, `subtask` or `dagger`. Supply a dataset directory name and the instruction to record. In subtask mode enter the stages in order, one per line, then an empty line.
+3. Check the final path, features and FPS. Type **yes** to start; Enter cancels. Factory modes wait for Enter or the VR start gesture. DAgger records automatically when ready and requires a separately running resident gateway. Use the usual controls below; data stays on the robot.
+
+To preset a mode or change sensor options, for example:
+
+```bash
+python3 scripts/start_collection.py --mode subtask --set WITH_DEPTH=1 --set WITH_EEF_STATE=1 --set WITH_EEF_ACTION=1
+```
+
+`--mute` disables only workstation speech; `--set VR_SPEECH=0` disables only factory robot TTS. Linux uses a local Mandarin voice via Speech Dispatcher or espeak-ng; macOS uses an installed Chinese system voice. A broken audio channel does not stop recording. Only this launch is followed, not an existing or later session. A queued save is **not** a durable save. If SSH disconnects, inspect the original logs before restarting. Use `--help` for all workstation options.
+
+## Direct SSH: before a robot-side session
 
 With `--shell`, you are already on the robot: continue in the same terminal. For a later session, run `python3 scripts/deploy_collector.py --mode connect --shell` from the workstation checkout. Load the site settings in each fresh shell, verify the host and mount, then choose one mode.
 
@@ -36,7 +58,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 | `IMAGE_SOURCE`, `JPEG_DECODER`, `VIDEO_ACCELERATOR` | Factory camera auto-detection; `auto`; `cpu` | Legacy SHM uses `shm`; SDK 3.x uses `alshm`. Capture-time JPEG decode and save-time MP4 encoding are independent. Verify the selected backends. |
 | `ALLOW_JPEG_FRAME_FILL` | 0 (strict) | 1 permits at most one isolated bad non-reference RGB JPEG to use a genuine preceding image from the same camera within 40 ms. Index and signed delta are audited. Not a generic dropped-frame repair; normal 30 ms matching guards remain. |
 | `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Local `$HOME/collector_data` unless explicitly configured; background save defaults to 1 | Check the actual path and free space. For old data explicitly reuse the original parent. `save_queued` is not a durable commit; wait for final save/exit. |
-| `VR_SPEECH`, `VR_START_DELAY_SEC` | 1, 3 s | Factory button helper uses robot TTS; the start countdown can be cancelled. Workstation speech is a management-page feature, not a headset display. |
+| `VR_SPEECH`, `VR_START_DELAY_SEC` | 1, 3 s | Factory robot TTS and start countdown; independent of speech on the workstation (CLI or management page). |
 
 Choose sampling rate, joint/camera layout, action source, additional sensors and annotation schema before starting. Use a new directory for different fields, dimensions, FPS or action semantics. Commission with strict sync first.
 

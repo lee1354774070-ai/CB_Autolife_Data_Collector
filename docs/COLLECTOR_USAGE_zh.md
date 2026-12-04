@@ -2,9 +2,31 @@
 
 [English](COLLECTOR_USAGE.md) · [新机部署与验收](NEW_ROBOT_DEPLOYMENT_zh.md) · [全部参数与默认值](PARAMETER_REFERENCE_zh.md)
 
-以下命令在**目标机器人的 Bash 终端**运行。前提是该版本、数据盘、关节和三路 RGB 已通过部署教程验收。新终端不会继承上次的 `export`；不要在电脑本地误启动第二个 Collector。
+先完成机器人部署，确认存储、关节和 RGB 验收通过。下面两种启动方式**任选一种**，不要重复启动。
 
-## 1. 每场开始前
+<a id="workstation"></a>
+## 方式一：从电脑启动，声音在电脑播放
+
+在 Linux/macOS **电脑本地**打开终端，进入独立仓库。电脑需要 Python 3 和 OpenSSH，不需要 ROS 或 LeRobot：
+
+```bash
+python3 scripts/start_collection.py --test-speech  # 可选，仅本机试听，不连机器人
+python3 scripts/start_collection.py
+```
+
+1. 填机器人当前 IP。默认帐号 `ubuntu`、端口 `22`；首次连接请核对 SSH 主机指纹。若需要密码，直接在 SSH 提示处输入。本命令不安装、不升级。
+2. 核对主机名、机身编号、S2/S3、ROS 域和数据父目录。选 `keyboard`、`vr`、`subtask` 或 `dagger`，填数据集目录名和要写入 episode 的任务文本。子任务模式按顺序每行填一个阶段，最后空行回车。
+3. 核对完整路径、传感器和帧率。输入 **yes** 才启动，直接回车取消。前三种模式启动后等 Enter 或手柄开始键；DAgger 需先有常驻网关，就绪后自动开录。后续按键跟直接 SSH 时相同，数据仍写在机器人上。
+
+例如要采集带深度、EEF state 和 action 的子任务数据，可直接运行：
+
+```bash
+python3 scripts/start_collection.py --mode subtask --set WITH_DEPTH=1 --set WITH_EEF_STATE=1 --set WITH_EEF_ACTION=1
+```
+
+`--mute` 只关闭电脑播报；`--set VR_SPEECH=0` 只关闭原厂机器人端语音。Linux 使用有中文语音的 Speech Dispatcher 或 espeak-ng，macOS 使用已安装的系统中文语音。声音不可用不会中断录制。电脑只跟随本次启动的会话，不会切到别人的任务；“后台保存中”不等于“已保存”。SSH 断开请先核对原日志，不要直接重开。其余选项见 `--help`。
+
+## 方式二：直接 SSH 到机器人
 
 若部署时加了 `--shell`，当前终端已经在机器人上，直接执行下面的命令。以后从电脑的独立仓库运行 `python3 scripts/deploy_collector.py --mode connect --shell` 也可在同一终端连接。每次进入新 Shell 时重新加载下面的站点配置，核对主机、磁盘后只选一种模式。
 
@@ -36,7 +58,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 | `IMAGE_SOURCE`、`JPEG_DECODER`、`VIDEO_ACCELERATOR` | 普通相机自动探测；`auto`；`cpu` | 老接口用 `shm`，SDK 3.x 用 `alshm`；采集中 JPEG 解码和保存 MP4 的视频编码是两件事。按实际后端验证，不因装了 GPU 环境就认定都在 GPU。 |
 | `ALLOW_JPEG_FRAME_FILL` | 0（严格） | 1 只允许一条 episode 中一次非参考 RGB 坏 JPEG 按规则取同路真实前帧，时间差不超过40 ms，位置和带符号时间差写入标注。不是任意缺帧修复；不改变其他路的 30 ms 同步窗。 |
 | `OUTPUT_BASE_DIR`、`BACKGROUND_SAVE` | 默认本机 `$HOME/collector_data`；后台保存默认 1 | 核对实际路径与可用空间；续采旧数据显式沿用原路径。`save_queued` 仅表示入队，交班或关机前等保存完成。 |
-| `VR_SPEECH`、`VR_START_DELAY_SEC` | 1、3 秒 | 原厂 VR 辅助走机器人 TTS，开始倒计时可取消。电脑语音是管理网页功能，不是头显显示。 |
+| `VR_SPEECH`、`VR_START_DELAY_SEC` | 1、3 秒 | 原厂机器人 TTS 和开始倒计时；独立于电脑端向导或管理网页的语音。 |
 
 开录前决定采样率、关节、相机、action 来源、额外传感器和标注。改变字段、维度、FPS 或来源时换新目录；不要向旧数据里混写不同结构。先用默认严格同步做验收。
 

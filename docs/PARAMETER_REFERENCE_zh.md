@@ -175,6 +175,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 
 ## 环境安装器、DAgger 命令行与其他工具
 
+**电脑端采集向导**（`python3 scripts/start_collection.py --help`）只启动已部署的 Collector，不负责安装。`--host`、`--user`、`--port`、`--identity` 指定 SSH 目标；`--mode`、`--dataset`、`--task`、`--subtasks-json` 预填模式、数据目录名和任务。可重复使用 `--set NAME=VALUE` 设置帮助中列出的传感器开关、帧率、后台保存或机器人 TTS。`--mute` 只关闭本地语音，`--test-speech` 只在电脑试听，不连机器人。[逐步用法](COLLECTOR_USAGE_zh.md#workstation)。
+
 **电脑端部署向导**（`python3 scripts/deploy_collector.py --help`）有自己的参数；请勿将这些选项传给录制启动器。
 
 | 向导选项 | 默认或提示 | 功能 |

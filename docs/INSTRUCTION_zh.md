@@ -18,7 +18,7 @@
 | collector/storage/first_frames.py / tools/data/extract_first_frames.py | 原始RGB首帧导出、历史数据离线补提 |
 | collector/storage/video_encoding.py | 同步/后台保存共用的硬件编码探针、完整读回与局部适配 |
 | vr_collector_control.py / collector/teleoperation/feedback.py / subtask_annotations.py | 手柄、反馈、子任务边界与回执 |
-| collector_pc_speech.py | 供管理后台经SSH读取的只读NDJSON事件流，不启动HTTP服务，不在机器人播放电脑语音 |
+| collector_pc_speech.py | 只读 NDJSON 事件流；管理网页可连接既有会话，[电脑端采集向导](COLLECTOR_USAGE_zh.md#workstation)仅跟随自己启动的会话。两者都不开 HTTP 服务，电脑语音不在机器人上合成。 |
 | dagger/session.py、dagger/gateway、dagger/labels.py | 录制会话、外部指令仲裁、本机接管、专家掩码与结果标签 |
 | tools/data/convert_dataset.py | 独立state/action投影到新数据集 |
 | scripts/setup_collector_env.py | 不覆盖已有环境的CPU/GPU安装及合成检查 |

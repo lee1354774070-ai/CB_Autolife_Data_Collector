@@ -27,6 +27,16 @@ python3 scripts/deploy_collector.py --shell
 | `COLLECT_FPS`、`MAX_SYNC_DELTA_SEC` | 通常为 30 FPS、0.03 秒；默认以 `hand_left` 为参考。不同步时先检查来源，不跳过质量检查。 |
 | `TASK_TEXT`、`OUTPUT_BASE_DIR` | 任务指令、数据父目录。脚本最后的位置参数是数据集目录名，不是任务文本。 |
 
+## 在操作员电脑上启动采集
+
+在**电脑本地**的仓库目录运行，不要先 SSH 登录：
+
+```bash
+python3 scripts/start_collection.py
+```
+
+输入机器人 IP，选模式、填数据集目录名和任务，核对机身编号、机型、数据路径后输入 `yes`。同一终端可操作录制，中文提示由**电脑扬声器**播放，不用开网页或第二个终端。首次可运行 `python3 scripts/start_collection.py --test-speech` 只测试本机声音。[逐步用法](docs/COLLECTOR_USAGE_zh.md#workstation)。原来的 SSH 登录后直接执行 Bash 命令仍然可用。
+
 <a id="modes"></a>
 ## 在机器人上录制
 

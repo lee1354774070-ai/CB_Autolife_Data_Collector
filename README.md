@@ -40,6 +40,16 @@ After installation or upgrade, a read-only teleop input check runs automatically
 
 **Resuming a failed first install?** On the workstation run `git pull --ff-only`, then the same `python3 scripts/deploy_collector.py --shell` command. If Conda finished cloning, the wizard resumes the private environment, including the TorchAudio and Streamlit/PyArrow conflicts seen on 367. Do not delete the environment or data. `Package access: SITE` reuses Conda's cache and fetches missing packages after confirmation; `OFFLINE` never downloads or retries online. See [clone recovery](docs/NEW_ROBOT_DEPLOYMENT.md#clone-recovery).
 
+## Collect from your workstation
+
+From this checkout on the **operator's computer**, not inside SSH:
+
+```bash
+python3 scripts/start_collection.py
+```
+
+Enter the robot IP, choose a mode, dataset name and task, then review the robot ID, chassis and output path. Type `yes` to launch the existing robot Collector in the same terminal. Chinese cues play on the **computer**; no browser or second terminal. Test the local voice without a robot with `python3 scripts/start_collection.py --test-speech`. The [operator guide](docs/COLLECTOR_USAGE.md#workstation) covers options and controls. Direct SSH followed by the original robot-side Bash command still works unchanged.
+
 <a id="parameters"></a>
 <a id="action-modes"></a>
 ## Configure a recording

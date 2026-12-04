@@ -1,8 +1,10 @@
-# 管理网页电脑播报
+# 电脑语音播报
 
-电脑播报由 VLA训练配置管理网页承载。Collector 不再启动独立网页、不监听新的HTTP端口，也不输出随机播报链接。网页的登录权限、机器人选择和SSH连接由管理工具统一处理。
+电脑可通过[本地终端采集向导](COLLECTOR_USAGE_zh.md#workstation)或 VLA 训练配置管理网页播报。Collector 不启动独立网页、不监听新的 HTTP 端口。直接 SSH 到机器人采集仍然可用，但普通 SSH 不会自动让电脑扬声器朗读。
 
 ## 职责与开关
+
+- 本地运行 `python3 scripts/start_collection.py` 可从同一终端操作采集并听中文提示。向导经同一个 SSH 连接传送只读监听器，不安装文件。它校验本次启动的随机标记、录制器及 VR 辅助进程、数据目录和本轮日志编号，核对后从**这一轮新日志**开头读取，避免漏掉早到的开始提示；不会重播上次采集。传 `--mute` 可仅关闭电脑声音。
 
 - 在管理网页中选择明确的机器人和正在运行的采集会话，用户点击开启电脑播报。声音在该电脑播放，关闭播报不能停止Collector。
 - `VR_SPEECH=0` 仅关闭原有机器人TTS；VR确认文本仍写入日志，电脑播报可以继续使用。
@@ -27,7 +29,7 @@ python3 -u /home/ubuntu/CB_Autolife_Data_Collector/collector_pc_speech.py \
 
 | `kind` | 含义和字段 |
 |---|---|
-| `connected` | 已核实录制器PID、目录和日志。含 `base_dir`、`source`、`mode=vr\|recorder`。从当前EOF开始，不补播历史。 |
+| `connected` | 已核实录制器 PID、目录和日志。含 `base_dir`、`source`、`mode=vr\|recorder`。普通附加从当前 EOF 开始；本地向导使用上述本轮日志规则。 |
 | `speech` | 含 `id` 和 `text`。`id` 由日志设备、inode、行结束字节偏移组成；连续相同“下一步”仍是不同事件。 |
 | `heartbeat` | 约每2秒表明只读连接仍在运行，不应播报。 |
 | `ended` | 源进程退出或有界诊断结束，含 `reason`；**不是** 保存完成。 |
@@ -35,7 +37,7 @@ python3 -u /home/ubuntu/CB_Autolife_Data_Collector/collector_pc_speech.py \
 
 已建立的流附带 `version=1`、`session_id` 和 `seq`。`seq` 从1起递增，包含心跳；
 `session_id` 绑定来源模式、录制器PID和日志身份。启动前或读取失败的CLI `error` 可能没有这些字段。
-新连接从新EOF开始；旧版本只有原始字段，管理后台如需兼容必须独立分配连接代次，不能把两个连接的事件混合。
+网页重新连接从新 EOF 开始；旧版本只有原始字段，管理后台如需兼容必须独立分配连接代次，不能把两个连接的事件混合。
 
 ## 播报语义
 
@@ -56,7 +58,7 @@ python3 -u /home/ubuntu/CB_Autolife_Data_Collector/collector_pc_speech.py \
 ## 验证
 
 ```bash
-python3 -B -m unittest discover -s tests -p 'test_collector_pc_speech.py'
+python3 -B -m unittest tests.teleoperation.test_collector_pc_speech tests.teleoperation.test_workstation_collection
 ```
 
 此测试使用本地合成日志/进程信息，验证重复提示、回执失败、PID/日志绑定、连接结束和无历史回放，不连接机器人。

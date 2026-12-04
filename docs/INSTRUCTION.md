@@ -16,7 +16,7 @@ See [README](../README.md) for usage and parameters, [中文](INSTRUCTION_zh.md)
 - collector/storage/first_frames.py stages original RGB frame zero; tools/data/extract_first_frames.py backfills from v3 video offsets.
 - collector/storage/video_encoding.py shares startup hardware probes, full readback and writer-local adaptation across save modes.
 - The [headset controller](../vr_collector_control.py) handles button/acknowledgement flow; [feedback and reset](../collector/teleoperation/) and [subtask boundaries](../subtask_annotations.py) are separate.
-- collector_pc_speech.py exposes a read-only NDJSON log stream over the management backend's SSH connection. It does not start an HTTP server or play audio on the robot.
+- `collector_pc_speech.py` exposes read-only NDJSON events. The management backend attaches to an existing session; [the workstation launcher](COLLECTOR_USAGE.md#workstation) follows only the session it starts, over a separate channel of the same SSH connection. Neither starts an HTTP server or renders workstation audio on the robot.
 - dagger/session.py records an episode; dagger/gateway arbitrates named external targets and local Grip. dagger/labels.py maps controller output epochs to training masks.
 - tools/data/convert_dataset.py projects state/action independently into a new dataset.
 - scripts/setup_collector_env.py installs/checks an isolated environment without controlling hardware.

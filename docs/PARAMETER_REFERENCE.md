@@ -175,6 +175,8 @@ These are options for debugging and controlled integration, not environment vari
 
 ## Environment installer, DAgger CLI and other tools
 
+The **workstation recording launcher** (`python3 scripts/start_collection.py --help`) starts an installed Collector; it does not deploy. `--host`, `--user`, `--port`, `--identity` select the SSH endpoint. `--mode`, `--dataset`, `--task`, `--subtasks-json` prefill the session. Repeat `--set NAME=VALUE` for the supported feature flags, FPS, background saving or robot TTS listed in help. `--mute` disables only local speech. `--test-speech` plays a phrase locally without SSH. [Step-by-step usage](COLLECTOR_USAGE.md#workstation).
+
 The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses its own options; none are recorder or launcher parameters.
 
 | Wizard option | Default or prompt | Meaning |

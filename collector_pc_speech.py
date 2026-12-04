@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only NDJSON speech events for the management website's SSH backend.
+"""Read-only NDJSON speech events for the management website and workstation CLI.
 
 This process owns neither collection nor audio: stopping it only stops log
 following. No HTTP listener, ROS imports, camera access or control commands.
@@ -107,7 +107,7 @@ class LogSpeech:
 
 class LogTail:
     """Follow byte offsets, preserving repeated lines and partial UTF-8 writes."""
-    def __init__(self, path):
+    def __init__(self, path, *, from_start=False):
         self.path = Path(path)
         self.handle = os.fdopen(os.open(self.path, os.O_RDONLY | os.O_NONBLOCK), 'rb')
         info = os.fstat(self.handle.fileno())
@@ -115,7 +115,8 @@ class LogTail:
             self.handle.close()
             raise RuntimeError('speech source must be a regular log file')
         self.identity = (info.st_dev, info.st_ino)
-        self.handle.seek(0, os.SEEK_END)
+        if not from_start:
+            self.handle.seek(0, os.SEEK_END)
         self.pending = b''
         self.offset = self.handle.tell()
         # If attaching during a write, skip its incomplete historical line.
@@ -204,17 +205,68 @@ def packet(kind, **fields):
     print(json.dumps(dict(kind=kind, **fields), ensure_ascii=True), flush=True)
 
 
-def stream(base_dir=None, duration=None, *, emit=packet, stop=None, required_mode=None):
+def launched_source(directory, mode, launch_id, timeout=180, *, proc=Path('/proc')):
+    """Bind even the first cue to our own new run, never to an existing recorder.
+
+    The launcher creates a new numbered log for each run, including resumes.
+    Check its PID file, process arguments and inherited run marker before
+    reading from byte zero. Poll only this directory during camera warmup.
+    """
+    if not re.fullmatch('[0-9a-f]{32}', launch_id) or mode not in ('vr', 'recorder'):
+        raise ValueError('Invalid workstation speech session')
+    directory = Path(directory).resolve()
+    marker = f'COLLECTOR_PC_RUN={launch_id}'.encode()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            roles = {}
+            for line in (directory / '.official_recording_pids').read_text().splitlines():
+                fields = line.split(maxsplit=2)
+                if len(fields) != 3 or not fields[1].isdecimal() or fields[0] not in ('recorder', 'vr_control'):
+                    continue
+                role, number, filename = fields
+                pid, log = int(number), Path(filename)
+                script, option, expected = (
+                    ('record_lerobot_official.py', '--status-file', directory / '.official_recording_status.json')
+                    if role == 'recorder' else ('vr_collector_control.py', '--base-dir', directory))
+                args = process_args(pid, proc)
+                if (option not in args or args.index(option) + 1 >= len(args)
+                        or Path(args[args.index(option) + 1]).resolve() != expected
+                        or not any(Path(arg).name == script for arg in args)
+                        or (proc / number).stat().st_uid != os.getuid()
+                        or marker not in (proc / number / 'environ').read_bytes().split(b'\0')):
+                    continue
+                suffix = 'record_lerobot_official' if role == 'recorder' else role
+                if (log.parent.resolve() != directory / 'logs' or log.is_symlink()
+                        or not re.fullmatch(r'[1-9][0-9]*\.' + suffix + r'\.log', log.name)):
+                    raise RuntimeError('Unexpected log path for this workstation session')
+                roles[role] = (log, (pid, args))
+            required = ('recorder', 'vr_control') if mode == 'vr' else ('recorder',)
+            if all(role in roles for role in required):
+                paths = [roles[r][0] for r in required]
+                if len({p.name.split('.')[0] for p in paths}) != 1:
+                    raise RuntimeError('Recorder and VR helper are from different runs')
+                if paths[-1].is_file():
+                    return directory, paths[-1], mode, tuple(roles[r][1] for r in required)
+        except (FileNotFoundError, ProcessLookupError):
+            pass  # Startup/cleanup may be between the PID-file and process updates.
+        if time.monotonic() >= deadline:
+            raise RuntimeError('No matching log appeared for this launch; collection is unchanged')
+        time.sleep(.15)
+
+
+def stream(base_dir=None, duration=None, *, emit=packet, stop=None, required_mode=None, launch_id=None):
     """Follow one verified session, never replay history or switch on reconnect.
 
     seq covers every packet in this connection (including heartbeats). id is
     the source log byte offset, so equal phrases remain separate speech events.
     session_id binds the source mode, recorder PID and opened log identity.
     """
-    directory, path, mode, processes = find_session(base_dir)
+    directory, path, mode, processes = (launched_source(base_dir, required_mode, launch_id)
+                                        if launch_id else find_session(base_dir))
     if required_mode is not None and mode != required_mode:
         raise RuntimeError('waiting for the selected VR log source')
-    reader = LogTail(path)
+    reader = LogTail(path, from_start=True) if launch_id else LogTail(path)
     policy = LogSpeech(mode)
     identity = f'{reader.identity[0]}:{reader.identity[1]}'
     session_id = f'{mode}:{processes[0][0]}:{identity}'
@@ -262,6 +314,8 @@ def main():
     group.add_argument('--base-dir', type=Path)
     group.add_argument('--base-dir-b64', help='UTF-8 path encoded by the Windows companion, never shell code')
     parser.add_argument('--duration', type=float, help='Bounded read-only connection probe, seconds')
+    parser.add_argument('--launch-id', help='Only follow a newly launched session carrying this exact marker')
+    parser.add_argument('--source-mode', choices=('vr', 'recorder'))
     args = parser.parse_args()
     if args.duration is not None and not 0 < args.duration <= 3600:
         parser.error('--duration must be in (0, 3600]')
@@ -271,7 +325,9 @@ def main():
             base_dir = Path(base64.b64decode(args.base_dir_b64, validate=True).decode('utf-8'))
         if base_dir is not None and not base_dir.is_absolute():
             raise ValueError('base directory must be absolute')
-        stream(base_dir, args.duration)
+        if args.launch_id and (not base_dir or not args.source_mode):
+            raise ValueError('--launch-id requires a base directory and --source-mode')
+        stream(base_dir, args.duration, required_mode=args.source_mode, launch_id=args.launch_id)
     except KeyboardInterrupt:
         return 0
     except BrokenPipeError:
