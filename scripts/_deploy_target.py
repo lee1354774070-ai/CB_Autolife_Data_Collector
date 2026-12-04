@@ -45,7 +45,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def idle(data=None):
+def idle(*roots):
     # Also find an orphaned save worker: a closed operator terminal is not proof of idleness.
     names = {b"record_lerobot_official.py", b"start_lerobot_official_collect.sh",
              b"vr_collector_control.py", b"background_saves.py"}
@@ -61,7 +61,8 @@ def idle(data=None):
         if any(b"\n" not in arg and (arg.rsplit(b"/", 1)[-1] in names or
                arg in dagger or arg.endswith(dagger_suffixes)) for arg in args):
             raise ValueError(f"Collection or DAgger is active (PID {entry.parent.name}); nothing will be stopped.")
-    if data:
+    # Switching directories must not hide a lock still held under the old root.
+    for data in dict.fromkeys(Path(p) for p in roots if p and Path(p).is_absolute()):
         for name in (".official_session.lock", ".dataset.collector.lock"):
             for lock in data.glob("*/" + name):
                 try:
@@ -125,7 +126,16 @@ def inspect_host(req):
         require(base.is_dir(), "Conda base missing")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("Conda not found.") from exc
-    return dict(**who, code=checkout(home / REPO), site=settings,
+    repo = home / REPO
+    old = checkout(repo)
+    legacy_data = None
+    if req["mode"] == "upgrade" and old and not settings.get("OUTPUT_BASE_DIR"):
+        # Inspect only a committed literal fallback; never run the previous launcher.
+        launch = git(repo, "show", "HEAD:start_lerobot_official_collect.sh")
+        m = re.search(r'^OUTPUT_BASE_DIR="\$\{OUTPUT_BASE_DIR:-(\$\{HOME\}/|\$HOME/|/)([\w./-]+)\}"$', launch, re.M)
+        if m:
+            legacy_data = str((Path("/") if m[1] == "/" else home) / m[2])
+    return dict(**who, code=old, site=settings, legacy_data=legacy_data,
                 site_digest=digest, base=str(base), conda=str(conda), alshm=ALSHM.exists(), legacy=LEGACY.exists(),
                 envs=sorted(p.parent.parent.name for p in (base / "envs").glob("*/bin/python") if p.is_file()))
 
@@ -231,12 +241,6 @@ def discover(req):
     if req["mode"] == "upgrade" and host["code"]:
         repo = Path(host["home"]) / REPO
         host["branches"] = {name: sha for name, (_, sha) in branch_refs(repo).items()}
-        if not host["site"].get("OUTPUT_BASE_DIR"):
-            # Inspect only the committed literal default; never run legacy shell code.
-            launch = git(repo, "show", "HEAD:start_lerobot_official_collect.sh")
-            m = re.search(r'^OUTPUT_BASE_DIR="\$\{OUTPUT_BASE_DIR:-(\$\{HOME\}/|\$HOME/|/)([\w./-]+)\}"$', launch, re.M)
-            if m:
-                host["legacy_data"] = str((Path("/") if m[1] == "/" else Path(host["home"])) / m[2])
     base, saved = Path(host["base"]), host["site"]
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
     if req["mode"] == "install" and not host["code"] and host["site_digest"] is None:
@@ -310,13 +314,19 @@ def plan(req):
     require(req["backend"] in ("auto", "nvjpeg", "cpu") and req["camera"] in ("auto", "shm", "alshm", "ros"), "Unknown backend/source.")
     home, data = Path(host["home"]), absolute(req["data"])
     saved_data = host["site"].get("OUTPUT_BASE_DIR")
+    previous = saved_data or host.get("legacy_data")
+    reviewed = "previous_data" in req and req.get("storage_expected") is not None
+    require("previous_data" not in req or req["previous_data"] == previous,
+            "Current recording directory changed since selection; review a new plan.")
     home_only = req.get("home_only") is True
-    can_create = not saved_data or (home_only and saved_data == str(home / "collector_data"))
+    can_create = not previous or data == home / "collector_data" or (reviewed and str(data) != previous)
     disk = storage(str(data), home, allow_create=req.get("create_data") is True and can_create, home_only=home_only)
     require(not data.is_relative_to(Path(host["base"])), "Do not store data inside Conda.")
     require(not disk["local"] or req.get("allow_local") is True, "System disk requires explicit consent.")
-    require(not req.get("storage_expected") or req["storage_expected"] == disk, "Data mount changed since selection.")
-    idle(data)
+    require(req.get("storage_expected", disk) == disk, "Data mount changed since selection.")
+    change_data = host["site_digest"] is not None and saved_data != str(data)
+    require(not change_data or reviewed, "Recording directory change requires a reviewed storage selection.")
+    idle(data, previous)
     prefix = Path(host["base"]) / "envs" / name
     py = prefix / "bin/python"
     require(not prefix.is_symlink(), "Symlink environment prefix not supported.")
@@ -355,7 +365,7 @@ def plan(req):
     if "JPEG_DECODER" in host["site"]:
         values["JPEG_DECODER"] = host["site"]["JPEG_DECODER"]
     if host["site_digest"] is not None:
-        differing = sorted(k for k in FIELDS if (k not in RUNTIME or k in host["site"]) and
+        differing = sorted(k for k in FIELDS if k != "OUTPUT_BASE_DIR" and (k not in RUNTIME or k in host["site"]) and
                            (host["site"].get(k) or None) != values.get(k))
         require(not differing, "site.env differs (" + ", ".join(differing) + "); not overwriting operator configuration.")
     use_sdk = req["camera"] == "alshm" or (req["camera"] == "auto" and (host["alshm"] or req.get("expect_sdk") is True))
@@ -368,6 +378,8 @@ def plan(req):
     elif req["backend"] == "cpu" and values.get("JPEG_DECODER") != "strict_cpu":
         values["JPEG_DECODER"] = "opencv"
     changes = {k:values[k] for k in RUNTIME if k in values and host["site"].get(k) != values[k]}
+    if change_data:
+        changes["OUTPUT_BASE_DIR"] = str(data)
     operation = runtime["operation"]
     if runtime["reason"]:
         record = receipt(selected)
@@ -377,7 +389,8 @@ def plan(req):
                 f"GPU environment needs at least {gpu.GPU_SPACE_GIB} GiB free on the Conda disk; existing environment unchanged.")
     return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old, release=release, package_access=access,
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
-                storage=disk, resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if record else None,
+                storage=disk, previous_data=previous,
+                resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if record else None,
                 runtime=runtime, changes=changes if host["site_digest"] else {}, environment=operation)
 
 
@@ -482,7 +495,7 @@ def check_teleop(req, program):
                    cwd=repo, env=env, stdin=subprocess.DEVNULL, check=True, timeout=seconds + 10)
 
 
-def activate_upgrade(dest, bundle, old, release, data):
+def activate_upgrade(dest, bundle, old, release, *roots):
     """Leave the old branch intact until final verification. Only fast-forward an existing destination."""
     branch, base, sha = release["branch"], release["base"], release["sha"]
     switching = branch != old["branch"]
@@ -495,7 +508,7 @@ def activate_upgrade(dest, bundle, old, release, data):
     if not git(dest, "for-each-ref", "--format=%(objectname)", rollback):
         git(dest, "update-ref", rollback, old["sha"], "0"*40)
     require(git(dest, "rev-parse", rollback) == old["sha"], "Rollback reference conflict.")
-    idle(data)
+    idle(*roots)
     require(checkout(dest) == old and destination_tip(dest, old, branch) == base,
             "Robot checkout or destination branch changed; not activating.")
     switch = ("switch", "--no-guess", "--no-overwrite-ignore")
@@ -507,7 +520,7 @@ def activate_upgrade(dest, bundle, old, release, data):
             git(dest, *switch, branch)
         intermediate = {"branch": branch, "sha": base}
         try:
-            idle(data)
+            idle(*roots)
             require(checkout(dest) == intermediate and destination_tip(dest, intermediate, branch) == base,
                     "Destination changed before fast-forward.")
             if base != sha:
@@ -517,7 +530,7 @@ def activate_upgrade(dest, bundle, old, release, data):
             # robot on the intermediate branch. Do not undo concurrent operator changes.
             if switching:
                 try:
-                    idle(data)
+                    idle(*roots)
                     require(checkout(dest) == intermediate, "Checkout no longer matches the intermediate state.")
                     if old["branch"]:
                         require(destination_tip(dest, intermediate, old["branch"]) == old["sha"], "Original branch changed.")
@@ -550,7 +563,8 @@ def apply_release(req, approved, stream):
                     "This release predates isolated GPU repair. Select main or another updated branch.")
         disk = state["storage"]
         path = Path(disk["path"])
-        idle(path)
+        roots = (path, state["previous_data"])
+        idle(*roots)
         require(storage(str(path), home, allow_create=disk["create"], home_only=req.get("home_only", False)) == disk,
                 "Data mount changed before directory setup.")
         ready = dict(disk, create=False, anchor=str(path))
@@ -576,7 +590,7 @@ def apply_release(req, approved, stream):
             require(storage(str(path), home) == ready, "New directory mount changed.")
         print("Data directory ready:", path, flush=True)
         qualify(candidate, state)
-        idle(path)
+        idle(*roots)
         require(checkout(dest) == old and destination_tip(dest, old, branch) == release["base"],
                 "Checkout or destination branch changed during validation; not activating.")
         require(path.is_dir() and storage(str(path), home, home_only=req.get("home_only", False)) == ready,
@@ -586,12 +600,12 @@ def apply_release(req, approved, stream):
                 subprocess.run(["mv", "-nT", "--", candidate, dest], check=True)
                 require(not candidate.exists(), "A checkout appeared during deployment; not replacing it.")
             else:
-                activate_upgrade(dest, bundle, old, release, path)
+                activate_upgrade(dest, bundle, old, release, *roots)
             require(git(dest, "rev-parse", "HEAD") == sha and git(dest, "branch", "--show-current") == branch,
                     "Final branch or commit verification failed; inspect the checkout.")
         if old and old["branch"] and old["branch"] != branch:
             try:
-                idle(path)
+                idle(*roots)
                 current = {"branch": branch, "sha": sha}
                 require(checkout(dest) == current, "Final checkout changed before cleanup.")
                 remove_previous_branch(dest, old, current)

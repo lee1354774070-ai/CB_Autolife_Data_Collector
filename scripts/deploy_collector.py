@@ -303,80 +303,66 @@ def endpoint(value, user=None, port=None):
     return host_name(addr), user_name(user or (login if sep else "ubuntu")), number(port or detected_port or "22", 1, 65535, "SSH port")
 
 
-def select_storage(conn, req, host, advanced):
+class StorageCancelled(ValueError):
+    pass
+
+
+def select_storage(conn, req, host):
     saved = host["site"].get("OUTPUT_BASE_DIR")
-    local_path = str(Path(host["home"]) / "collector_data")
-    try_home = not (advanced or req.get("mode") == "upgrade" or host.get("code"))
-    legacy = host.get("legacy_data") if not saved and not advanced else None
-    disks = None
+    current = saved or host.get("legacy_data")
+    recommended = str(Path(host["home"]) / "collector_data")
+    source = "site.env" if saved else "launcher default"
+    print("Current recording directory:", f"{current} ({source})" if current else "(not configured)")
+    print("Recommended recording directory:", recommended)
+    print("Press Enter for the recommendation, or enter an absolute path on the robot."
+          + (" Type keep to reuse the current directory." if current else ""))
+    print("Type list for writable mounts or quit to cancel. Existing recordings are not moved.")
+    disks = {}
     while True:
-        home_only = False
+        answer = ask(f"Desired recording directory [{recommended}]", "")
+        home_only = answer in ("", "local")
         listed_mount = None
-        if saved:
-            home_only = saved == local_path
-            path, create = saved, home_only
-            print("Checking configured data path:", path)
-        elif legacy:
-            path, legacy = legacy, None
-            home_only = create = path == local_path
-            print("Checking existing launcher's recording path:", path)
-        elif try_home:
-            path, create, home_only = local_path, True, True
-            print("Checking local recording directory; no NAS required:", path)
-        else:
-            if disks is None:
-                disks = conn.worker("disks", req)
-            print("Writable mounts are candidates, not approved data volumes. Choose only confirmed recording storage; factory configuration is excluded.")
-            print("Storage: enter a number, absolute path, r to rescan, shell for site maintenance here, or local for home storage; q to quit.")
-            for i, d in enumerate(disks, 1):
+        if answer in ("q", "quit", "exit"):
+            raise StorageCancelled("Cancelled. Existing site and data preserved.")
+        if answer in ("list", "r"):
+            disks = {str(i): d for i, d in enumerate(conn.worker("disks", req), 1)}
+            print("Choose a mount by number only if it is intended for recordings.")
+            for i, d in disks.items():
                 m = d["mount"]
                 print(f"  {i}. {d['path']}  ({m['source']}, {m['fstype']}, {d['free_gib']} GiB free)")
             if not disks:
                 print("No separate writable data mount detected.")
-            print(f"local = {host['home']}/collector_data; recordings can fill OS or home storage.")
-            answer = ask("Data parent")
-            if answer == "q":
-                raise ValueError("Cancelled.")
-            if answer in ("r", "shell"):
-                if answer == "shell":
-                    conn.shell()
-                disks = conn.worker("disks", req)
-                continue
-            if answer == "local":
-                path, home_only = local_path, True
-            elif answer.isdecimal() and 1 <= int(answer) <= len(disks):
-                selected = disks[int(answer) - 1]
-                path, listed_mount = selected["path"], selected["mount"]
-            elif answer.startswith("/"):
-                path = answer
-            else:
-                print("Invalid selection.")
-                continue
-            create = listed_mount is None
-        try_home = False
+            continue
+        if home_only:
+            path = recommended
+        elif answer == "keep" and current:
+            path = current
+        elif answer in disks:
+            selected = disks[answer]
+            path, listed_mount = selected["path"], selected["mount"]
+        elif answer.startswith("/"):
+            path = answer
+        else:
+            print("Enter an absolute path, choose a listed mount, or press Enter for the recommendation.")
+            continue
+        # Never recreate a disappeared mount label as an ordinary directory.
+        create = listed_mount is None and (path != current or path == recommended)
         result = conn.worker("storage", dict(req, path=path, base=host["base"], create=create, home_only=home_only))
         disk = result.get("disk")
         if not disk:
-            print(result["error"])
-        elif listed_mount is not None and listed_mount != disk["mount"]:
-            print("Selected mount changed; review the refreshed list.")
-            disks = conn.worker("disks", req)
+            print(f"Cannot use {path}: {result['error']} Choose another path or restore the mount and retry.")
             continue
-        elif disk["local"]:
+        if listed_mount is not None and listed_mount != disk["mount"]:
+            print("Selected mount changed. Type list to refresh before choosing it again.")
+            disks.clear()
+            continue
+        if disk["local"]:
             print(f"{path} is on OS/home storage, not a separate data mount; recordings can exhaust it.")
-        if disk:
-            print("Will create after approval:" if disk["create"] else "Reusing existing directory:", path)
-            if "free_gib" in result:
-                print(f"Currently available: {result['free_gib']} GiB")
-            return dict(data=path, create_data=disk["create"], allow_local=disk["local"],
-                        home_only=home_only, storage_expected=disk)
-        if saved:
-            action = choice("Keep saved path; inspect or retry its mount",
-                            ("retry", "shell", "quit"), "quit")
-            if action == "shell":
-                conn.shell()
-            if action == "quit":
-                raise ValueError("Existing site and data preserved.")
+        print("Will create after approval:" if disk["create"] else "Reusing existing directory:", disk["path"])
+        if "free_gib" in result:
+            print(f"Currently available: {result['free_gib']} GiB")
+        return dict(data=disk["path"], create_data=disk["create"], allow_local=disk["local"],
+                    home_only=home_only, storage_expected=disk, previous_data=current)
 
 
 def settings(conn, req, host, advanced):
@@ -482,7 +468,7 @@ def settings(conn, req, host, advanced):
     req["missing_sdk"] = bool(name in envs and expect_sdk and not probe(str(base/"envs"/name/"bin/python"))["sdk"])
     req.update(model=model, domain=domain, camera=camera, env_name=name, backend=backend, helper=helper,
                clone=clone, expect_sdk=expect_sdk, recovery_for=recovery_for)
-    req.update(select_storage(conn, req, host, advanced))
+    req.update(select_storage(conn, req, host))
 
 
 def arguments(argv=None):
@@ -619,6 +605,10 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
               f"\nEnvironment: {approved['environment']} {approved['settings']['LEROBOT_PY']}  backend={rt['backend']}"
               f"\nCamera: {req['camera']}; SDK check={approved['sdk']}"
               "\nNo services, controllers or recordings will be started.", flush=True)
+        previous = approved.get("previous_data")
+        if previous and previous != req["data"]:
+            print(f"Recording directory change: {previous} -> {req['data']}. "
+                  "Only future recordings use the new location; existing datasets stay where they are.")
         if rt["hardware"]:
             print(f"GPU: {rt['hardware']['name']}; driver {rt['hardware']['driver']}. Strict nvJPEG; no CPU fallback.")
             if rt["reason"]:
@@ -732,7 +722,7 @@ def main(argv=None, *, progress=None):
         if args.check_teleop:
             print("OFFLINE PLAN ONLY: SSH -> verify target -> observe live state, targets and buttons. No SSH or writes.")
         else:
-            print("OFFLINE PLAN ONLY: SSH -> identity and branch -> discover settings and test the decoder -> confirm"
+            print("OFFLINE PLAN ONLY: SSH -> identity and branch -> choose recording directory and verify settings -> confirm"
                   " -> verify key -> stage code and any required private environment -> synthetic checks"
                   " -> activate -> passive teleop check. connect = access only. No SSH or writes.")
         return
@@ -770,6 +760,9 @@ def cli(argv=None):
     except KeyboardInterrupt:
         print("\nInterrupted. Inspect the robot before retrying if installation had begun.", file=sys.stderr)
         return 130
+    except StorageCancelled as exc:
+        print(exc)
+        return 0
     except (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError) as exc:
         reason = "Terminal input closed; no further step was approved." if isinstance(exc, EOFError) else str(exc)
         banner(f"{progress.operation} FAILED", f"Step: {progress.step}", f"Reason: {reason}", error=True)

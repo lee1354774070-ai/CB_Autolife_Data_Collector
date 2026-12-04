@@ -1,4 +1,4 @@
-"""Read literal site settings; transactionally publish only reviewed runtime changes."""
+"""Read literal site settings and atomically publish reviewed deployment changes."""
 import contextlib
 import ctypes
 import hashlib
@@ -41,10 +41,10 @@ def site(path, extra_fields=(), *, runtime_only=False):
     return found, hashlib.sha256(raw).hexdigest()
 
 
-def runtime_edit(raw, changes, before):
+def edit_settings(raw, changes, before):
     """Keep comments, unrelated entries, line endings and operator overrides intact."""
-    if not changes.keys() <= set(RUNTIME):
-        raise ValueError("Only verified recorder runtime fields can change.")
+    if not changes.keys() <= {*RUNTIME, "OUTPUT_BASE_DIR"}:
+        raise ValueError("Only verified recorder runtime fields and the selected recording directory can change.")
     text = raw.decode()
     newline = "\r\n" if "\r\n" in text else "\n"
     for key, value in changes.items():
@@ -84,8 +84,8 @@ def site_guard(path, values, digest, changes=None):
         if digest:
             st = path.stat()
             if st.st_uid != os.geteuid() or st.st_nlink != 1 or st.st_mode & 0o022:
-                raise ValueError("site.env must be an owned, non-shared file before changing the recorder runtime.")
-            raw = runtime_edit(path.read_bytes(), changes, before)
+                raise ValueError("site.env must be an owned, non-shared file before changing deployment settings.")
+            raw = edit_settings(path.read_bytes(), changes, before)
         else:
             raw = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()).encode()
         with slot.open("xb") as out:

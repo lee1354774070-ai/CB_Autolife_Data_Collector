@@ -21,7 +21,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `COLLECTOR_MODE` | `keyboard*` | keyboard / vr / subtask / dagger。未指定时才按旧 VR_CONTROL/SUBTASKS_JSON 推断。 | · |
 | `TASK_NAME` | `mango_pick*` | 帮助中的名字表示第一个位置参数（单一目录名），不是能用 export 设置的变量。DAgger 必填。 | `--task-name` |
 | `TASK_TEXT` | `auto` | 写入每条的自然语言指令。优先于第二位置参数，再回退目录名；同目录可按 episode 换总任务。 | `--task-name` |
-| `OUTPUT_BASE_DIR` | 机器人上的 `$HOME/collector_data` | 不需要 NAS；显式环境/站点路径优先。输出为 `<父目录>/<任务目录>/dataset`，`logs/` 与 `dataset/` 同级。禁止使用原厂配置目录。 | · |
+| `OUTPUT_BASE_DIR` | 机器人上的 `$HOME/collector_data` | 在新装/升级的目录提示中设置：回车用推荐位置，`keep` 沿用当前目录，或填机器人上的绝对路径。不搬动数据，不要求 NAS。显式环境/站点路径优先；输出为 `<父目录>/<任务目录>/dataset`，`logs/` 与 `dataset/` 同级。禁止使用原厂配置目录。 | · |
 | `SUBTASKS_JSON` | `[]` | 有序 JSON 字符串数组；显式 subtask 必须非空，其他显式模式不可携带非空计划。 | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | 实际机身编号；普通启动器读主机名的数字后缀，无后缀回退 283，DAgger 自身回退 300；新机务必显式填写。 | · |
 | `ROBOT_TYPE` | `autolife_s2*` | 只接受 `autolife_s2` 或 `autolife_s3`，续录时必须与 `meta/info.json` 完全一致。不改 state/action 或 DAgger 控制机型。 | `--robot-type` |
@@ -190,7 +190,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `--user`、`--port` | `ubuntu`、`22` | 可选非 root 帐号和 SSH 端口；密码仅由 OpenSSH 提示。 |
 | `--identity` | `~/.ssh/id_ed25519` | 本地私钥路径；确认后缺失则生成，只上传公钥。 |
 | `--conda` | 探测 | 非标准安装时填机器人上 Conda **可执行文件**路径。 |
-| `--advanced` | 关 | 逐项复核技术参数/存储；最终确认时也可输入 `edit`，再选 `settings`。 |
+| `--advanced` | 关 | 逐项复核技术参数；最终确认时也可输入 `edit`，再选 `settings`。新装和升级都会询问录制目录，无需此选项。 |
 | `--shell` | 关 | 验证后在同一终端进入机器人；`exit` 返回。 |
 | `--dry-run` | 关 | 离线预览流程，不连接、不写文件，不代表真机验证。 |
 | `--prepare-key` | 关 | 只在电脑生成（如缺失）并显示 SSH 公钥、指纹，不连接机器人。可搭配 `--identity`，不与 `--dry-run` 同用。 |

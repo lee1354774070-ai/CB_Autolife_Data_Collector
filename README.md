@@ -32,7 +32,7 @@ With explicit `--mode upgrade`, the prompt is `(keep/main/other/exit) [keep]`. A
 
 At `Is this the target robot? (yes/edit/exit) [yes]:` check the displayed hostname, robot ID and SSH address. **Enter or `yes` approves**, `edit` changes the target or settings, and `exit` cancels. This is separate from OpenSSH’s first-contact fingerprint check.
 
-**No NAS is required.** A new robot reuses `$HOME/collector_data` or creates it after confirmation. Review the filesystem and free space in the plan. Factory configuration and unrelated mounts are never selected automatically. Upgrades preserve the original data location.
+**Recording directory (install and upgrade):** the wizard shows the current location and the recommended `$HOME/collector_data` on the robot. At `Desired recording directory [/home/ubuntu/collector_data]:`, press **Enter** for the recommendation, type **`keep`** to continue using the current location, or enter another absolute robot path. No NAS or manual configuration is required. Check the filesystem and free space before confirming. Changing the directory sets the default for future recordings; it does not move existing datasets. SSH-only `connect` does not change storage.
 
 **Deployment result:** `COLLECTOR DEPLOYMENT SUCCESSFUL` means the displayed commit was activated and the synthetic LeRobot write/read check passed. On failure, `COLLECTOR DEPLOYMENT FAILED` gives the `Step:` and `Reason:`. Neither SSH access nor a package installer’s success message proves deployment. With `--shell`, run the [stationary two-episode acceptance check](docs/NEW_ROBOT_DEPLOYMENT.md#stationary) separately.
 

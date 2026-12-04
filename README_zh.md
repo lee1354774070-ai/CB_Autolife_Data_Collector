@@ -13,7 +13,11 @@ cd CB_Autolife_Data_Collector
 python3 scripts/deploy_collector.py --shell
 ```
 
-只输入机器人 IP。首次连接需核对 SSH 指纹。在预览核对主机编号、数据目录与可用空间。已有机器默认只连接；选择 keep 更新当前分支、main 切到主分支、other 列出其他分支。新电脑、新 IP 只恢复访问时可指定 `--mode connect --shell`。默认本地数据目录是 `$HOME/collector_data`，不要求 NAS。已有站点显示 `connect/keep/main/other/exit`；显式升级显示 `(keep/main/other/exit) [keep]`。最后的 `(yes/edit/exit) [yes]` 按回车即确认，edit 修订，exit 取消。看到 `COLLECTOR DEPLOYMENT SUCCESSFUL` 表示合成数据读写通过；`COLLECTOR DEPLOYMENT FAILED` 会列出失败步骤和原因。安装成功不代表真实相机、VR 或硬件接管已验证。
+输入机器人 IP，首次连接核对 SSH 指纹。已有机器显示 `connect/keep/main/other/exit`，默认只连接；显式升级显示 `(keep/main/other/exit) [keep]`。`keep` 更新当前分支，`main` 切到主分支，`other` 列出其他分支。新电脑或新网络只需恢复 SSH 访问时，用 `--mode connect --shell`，不会询问或更改存储。
+
+**选择录制目录（新装和升级都会问）：** 向导先显示当前目录和推荐目录。看到 `Desired recording directory [/home/ubuntu/collector_data]:` 时，**回车用推荐目录**，输入 **`keep` 沿用当前目录**，或填机器人上的其他绝对路径。不需要 NAS，也不用手改配置。核对磁盘来源与可用空间后再确认；换目录只影响后续录制，不搬迁已有数据。
+
+最终提示 `(yes/edit/exit) [yes]`：回车确认，`edit` 修订，`exit` 取消。`COLLECTOR DEPLOYMENT SUCCESSFUL` 表示合成数据读写通过；`COLLECTOR DEPLOYMENT FAILED` 会列出失败步骤和原因。部署通过不代表真实相机、VR 或硬件接管已验证。
 
 ## 先选录制参数
 

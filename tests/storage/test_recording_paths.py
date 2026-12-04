@@ -57,8 +57,10 @@ class Robot367StorageTests(unittest.TestCase):
 
     def test_367_sole_config_partition_is_never_a_candidate_new_install_defaults_to_home(self):
         self.assertEqual(target.disk_choices(self.home), [])
-        with patch("builtins.input", side_effect=AssertionError), redirect_stdout(io.StringIO()):
-            req = wizard.select_storage(self.conn, {"mode":"install"}, self.host, False)
+        with patch("builtins.input", return_value="") as prompt, redirect_stdout(io.StringIO()) as out:
+            req = wizard.select_storage(self.conn, {"mode":"install"}, self.host)
+        self.assertIn("Current recording directory: (not configured)", out.getvalue())
+        prompt.assert_called_once_with(f"Desired recording directory [{self.data}]: ")
         self.assertEqual((req["data"], req["storage_expected"]["mount"]["source"]),
                          (str(self.data), "/dev/nvme0n1p2"))
         self.assertTrue(req["home_only"] and req["create_data"])
@@ -66,8 +68,8 @@ class Robot367StorageTests(unittest.TestCase):
         self.conn.worker.assert_called_once()
         self.data.mkdir()
         (self.data/"kept").touch()
-        with patch("builtins.input", side_effect=AssertionError), redirect_stdout(io.StringIO()):
-            kept = wizard.select_storage(self.conn, {"mode":"install"}, self.host, False)
+        with patch("builtins.input", return_value=""), redirect_stdout(io.StringIO()):
+            kept = wizard.select_storage(self.conn, {"mode":"install"}, self.host)
         self.assertFalse(kept["create_data"])
         self.assertTrue((self.data/"kept").exists())
         self.assertEqual(self.settings.read_bytes(), b"do not modify")
@@ -85,11 +87,12 @@ class Robot367StorageTests(unittest.TestCase):
         self.assertEqual(target.disk_choices(self.home), [])
         with patch("builtins.input", side_effect=[str(self.config/"new"), "q"]), redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(ValueError, "Cancelled"):
-                wizard.select_storage(self.conn, {"mode":"install"}, self.host, True)
+                wizard.select_storage(self.conn, {"mode":"install"}, self.host)
         self.host["site"]["OUTPUT_BASE_DIR"] = str(self.config)
-        with patch("builtins.input", return_value="quit"), redirect_stdout(io.StringIO()):
+        with patch("builtins.input", side_effect=["keep", "quit"]), redirect_stdout(io.StringIO()) as out:
             with self.assertRaisesRegex(ValueError, "preserved"):
-                wizard.select_storage(self.conn, {"mode":"upgrade"}, self.host, False)
+                wizard.select_storage(self.conn, {"mode":"upgrade"}, self.host)
+        self.assertIn("Factory configuration", out.getvalue())
         self.assertEqual(list(self.config.iterdir()), [self.settings])
 
     def test_separate_subtree_on_shared_device_needs_explicit_choice_but_is_not_blocked(self):
@@ -100,15 +103,20 @@ class Robot367StorageTests(unittest.TestCase):
         volume.mkdir()
         self.add_mount(volume, "/dev/nvme0n1p4[/sessions]", "259:4", fsroot="/sessions")
         self.assertEqual([d["path"] for d in target.disk_choices(self.home)], [str(volume)])
-        for mode, advanced in (("install", True), ("upgrade", False)):
+        for mode in ("install", "upgrade"):
             with self.subTest(mode=mode), patch("builtins.input", return_value="q") as ask, redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(ValueError, "Cancelled"):
-                    wizard.select_storage(self.conn, {"mode":mode}, self.host, advanced)
+                    wizard.select_storage(self.conn, {"mode":mode}, self.host)
                 ask.assert_called_once()
-        with patch("builtins.input", return_value="1") as ask, redirect_stdout(io.StringIO()):
-            selected = wizard.select_storage(self.conn, {"mode":"upgrade"}, self.host, False)
+        with patch("builtins.input", side_effect=["list","1"]), redirect_stdout(io.StringIO()):
+            selected = wizard.select_storage(self.conn, {"mode":"upgrade"}, self.host)
         self.assertEqual(selected["data"], str(volume))
-        ask.assert_called_once()
+        self.host["site"]["OUTPUT_BASE_DIR"] = str(volume)
+        for answer, expected in (("keep", volume), (str(volume), volume), ("", self.data)):
+            with self.subTest(answer=answer), patch("builtins.input", return_value=answer), redirect_stdout(io.StringIO()):
+                picked = wizard.select_storage(self.conn, {"mode":"upgrade"}, self.host)
+            self.assertEqual(picked["data"], str(expected))
+            self.assertEqual(picked["create_data"], expected == self.data)
 
     def test_home_default_never_silently_selects_an_overmount_or_a_network_home(self):
         self.data.mkdir()
@@ -119,9 +127,10 @@ class Robot367StorageTests(unittest.TestCase):
         self.add_mount(self.home, "storage:/homes", "0:99", fstype="nfs4")
         with self.assertRaisesRegex(ValueError, "verified local home"):
             target.storage(str(self.data), self.home, home_only=True)
-        with patch("builtins.input", return_value="q"), redirect_stdout(io.StringIO()):
+        with patch("builtins.input", side_effect=["", "q"]), redirect_stdout(io.StringIO()) as out:
             with self.assertRaisesRegex(ValueError, "Cancelled"):
-                wizard.select_storage(self.conn, {"mode":"install"}, self.host, False)
+                wizard.select_storage(self.conn, {"mode":"install"}, self.host)
+        self.assertIn("verified local home", out.getvalue())
 
     def test_remote_bootstrap_enforces_policy_without_an_installed_checkout(self):
         conn = wizard.Connection("unused.invalid", "ubuntu", "22", self.home/"unused", self.home/"socket")

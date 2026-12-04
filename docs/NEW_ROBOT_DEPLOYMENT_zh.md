@@ -56,8 +56,8 @@ python3 scripts/deploy_collector.py --shell
 | 机身编号 / 型号（通常不问） | `autolife-robot-367` 的后缀能确认编号是 `367`，**不能据此断定是 S3**。识别不出来时按机身标签填编号或 `s2`/`s3`。向导为 S2 写 `ROBOT_TYPE=autolife_s2`，为 S3 写 `ROBOT_TYPE=autolife_s3`。 |
 | 相机接口、ROS 域、采集环境 | 正常情况下**无需输入**。新机相机默认 `auto`，检查 ALSHM/旧 SHM 标记；有标记不等于正在出有效帧。ROS 域取站点/原厂值，都没有则明确显示**默认 0**。新采集环境默认叫 `collector`；编解码后端独立为 `auto`。现有合格环境只校验，不覆盖。 |
 | Conda、克隆源、原厂辅助 Python（探测失败才问） | 向导会查找常用 Conda 安装并在候选解释器（含 `robot_env_v3`）里试导入。新环境需要 ALSHM 时，克隆源须为含真实相机 SDK 的 Python 3.12 Conda 环境名或绝对前缀；不知道就选 `q`，别猜。辅助 Python 填**可执行文件**，仅键盘直读相机可填 `-`。找不到 Conda 时可填机器人端 **conda 程序**绝对路径、输入 `shell` 当场检查，或 `q` 停止。不修改原厂环境。 |
-| 新机的数据保存目录 | 正常无需填写。先检查机器人本地的 `$HOME/collector_data`，预览显示实际文件系统、可用 GiB，以及「复用」还是「确认后新建」。默认目录必须位于经核验的本地主目录分区，不能是另一个挂载或网络盘。想改位置，在最终确认处输入 `edit`，再选 `settings`。 |
-| 手动选目录 | 输入 `local` 表示本地主目录下的 `collector_data`，也可填机器人上的绝对路径。只有已确认用途的盘才选编号。即使只有一个可写挂载，也不会自动选作数据盘。`r` 重扫，`shell` 可当场查看、输入 `exit` 返回，`q` 取消。原厂配置目录及其挂载别名不可选。 |
+| `Current recording directory` / `Recommended recording directory` | 前者是当前站点配置的路径（或旧启动器能读出的默认路径），不代表该盘已挂载；`(not configured)` 表示未配置。后者是**机器人上**的推荐位置，通常为 `/home/ubuntu/collector_data`。 |
+| `Desired recording directory [/home/ubuntu/collector_data]:`（新装和升级都会问） | **直接回车**选推荐目录，即使当前目录不同；**输入 `keep`** 沿用当前目录，适合继续录入原数据集。也可直接填机器人上的绝对路径，例如已挂载数据盘上的 `/mnt/data/recordings`。不清楚有哪些盘可输入 `list`，确认用途后填编号；`quit` 取消。不合适的路径会回到本题，不需要开 Shell 或编辑文件。 |
 | 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新输入地址并核验新目标；`edit` → `settings` 修改当前机器的设置并重新预览。`exit` 在登记密钥和安装前取消。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
 | 预览中的 `Package access` | `SITE`：确认后允许下载缺包。机器人[自动为 Torch 选择官方或南大镜像](ENVIRONMENT_SETUP_zh.md#torch-downloads)，Conda 仍用原有源。`OFFLINE`：只用本地包，不测速、不联网重试。没有第二次补包提问。 |
@@ -98,11 +98,11 @@ python3 scripts/deploy_collector.py --mode upgrade --shell
 | `exit` | 取消，不应用升级。 |
 
 3. 来源优先用**电脑上的同名本地分支**，不存在才用电脑已缓存的同名 `origin` 分支。要刷新远程分支列表，先在**电脑上**执行 `git fetch origin`；这不会自动推进已有的本地分支。若现场分支只存在于机器人，向导会让你明确填写来源分支；不确定就回车返回菜单，不会悄悄改用 `main` 或强制覆盖。机器人不需要连 GitHub。
-4. 核对预览的 `Workstation source`（电脑来源）、`Robot branch`（机器人分支变化）、`Destination tip`（目标旧提交 → 新提交）和**原来的数据路径**，再输入 `yes`。例如 343 选 `main` 应显示 `collector/s3-camera-640 -> main`；要原地更新现场分支则选 `keep`。只要求**目标分支**能快进；目标已分叉、被另一工作树占用、机器人有未提交改动、正在采集，或确认后目标发生变化，都不会强行升级。
+4. 核对预览的 `Workstation source`（电脑来源）、`Robot branch`（机器人分支变化）、**选定的录制目录及实际磁盘来源**，再输入 `yes`。更换录制位置时预览会显示“旧目录 → 新目录”。例如 343 选 `main` 应显示 `collector/s3-camera-640 -> main`；要原地更新现场分支则在分支菜单选 `keep`。只要求**目标分支**能快进；目标已分叉、被另一工作树占用、机器人有未提交改动、正在采集，或确认后目标发生变化，都不会强行升级。
 
 切换时，预览会明确写出将删除哪个分支。新分支和提交验证成功后，只删除机器人本地的原分支名；机器人其他分支、电脑和 GitHub 的分支不动。原提交仍可通过终端打印的 `refs/collector/rollback/<old-sha>` 找回，不出现在分支列表。如果原分支在切换期间被更新或被其他工作树占用，脚本会保留它并报告清理失败；先检查当前检出状态再重试。
 
-升级不搬动数据。向导先复用已登记的路径；没有登记则核实旧启动器中能明确读出的默认路径。旧路径未知或不可用时才需要选择：要续录就恢复或选择原路径；要把新数据放本机才选 `local`。已配置的挂载缺失不会被假建成普通目录。
+**例：352 原来配的是 `/home/ubuntu/nas`。** 不再使用 NAS 时，在目录提示处回车；核对预览显示 `/home/ubuntu/nas -> /home/ubuntu/collector_data` 及剩余空间，再确认。只有确认后才会按需建目录，部署启用时才保存新的站点默认值；历史数据不搬迁、不删除。如果要续录 NAS 上的旧数据集，则恢复真实挂载后在目录提示输入 `keep`。看似 NAS 实际落在系统盘或用户盘的路径、原厂配置目录都会被拒绝，不会自动换盘。通过 SSH 直接启动采集时，先在该终端运行 `source "$HOME/.config/autolife_collector/site.env"` 加载已保存的配置。
 
 <a id="gpu-repair"></a>
 ### 自动修复 GPU 环境（SHM / ALSHM）
@@ -114,7 +114,7 @@ python3 scripts/deploy_collector.py --mode upgrade --shell
    ```
 
 2. 核对预览里的显卡、驱动、原环境、目标环境、下载策略和剩余空间。修复时从已验证的 Python 3.12 环境克隆出 `collector_nvjpeg`，重名就选空闲编号。没有合适的克隆源时，**只有相机接口不依赖原厂 SDK 才会从零创建环境**。安装的是 CUDA 12.6 版 torch 2.7.1 和 torchvision 0.22.1，Conda 所在磁盘至少留 16 GiB。一次确认即覆盖联网策略允许的缺包下载，离线站点绝不下载。
-3. **先验证再启用**：新环境须通过真实 GPU JPEG 像素检查、ROS 导入、所需 SDK 和 LeRobot 合成读写。只可能更新站点文件里的 `LEROBOT_PY`、`JPEG_DECODER`，保留其他配置、原环境和数据。新版启动器自动读取这两个默认值，不执行站点文件中的代码；已打开的机器人终端如果导出过旧值，重新执行 `source "$HOME/.config/autolife_collector/site.env"`。
+3. **先验证再启用**：新环境须通过真实 GPU JPEG 像素检查、ROS 导入、所需 SDK 和 LeRobot 合成读写。GPU 修复只更新 `LEROBOT_PY`、`JPEG_DECODER`；独立的存储选择可更新 `OUTPUT_BASE_DIR`。其余配置、已有环境和数据保留。已打开的机器人终端如果导出过旧值，重新执行 `source "$HOME/.config/autolife_collector/site.env"`。
 4. 失败看 `Reason:`：GPU 不可见、驱动太旧、离线包不全、验证失败都不会降级到 CPU 报成功。不装系统驱动或 CUDA Toolkit，不重启硬件服务。处理原因后重新运行原命令；如果所选旧分支不包含独立环境修复功能，选择 `main` 或已更新的分支。只会续装归属、来源匹配的环境。ROS 图像已经解码，不用 nvJPEG；合成验证不代表真机相机帧率通过验收。
 
 <a id="existing-access"></a>
@@ -140,7 +140,7 @@ python3 scripts/deploy_collector.py --dry-run
 python3 scripts/deploy_collector.py --advanced --shell
 ```
 
-只有需要手动覆盖型号、ROS 域、相机接口、环境名、后端、克隆源、辅助 Python 或存储位置时才用 `--advanced`。`--identity` 可指定电脑上其他私钥。见[完整参数手册](PARAMETER_REFERENCE_zh.md)。向导、环境安装器和遥操自检的终端提示均为英文。
+只有需要手动覆盖型号、ROS 域、相机接口、环境名、后端、克隆源或辅助 Python 时才用 `--advanced`；选择存储位置不需要它。`--identity` 可指定电脑上其他私钥。见[完整参数手册](PARAMETER_REFERENCE_zh.md)。向导、环境安装器和遥操自检的终端提示均为英文。
 
 <a id="after-install"></a>
 ## 3. 先验部署，再验真实输入

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -405,19 +406,22 @@ if action == 'create' and '--recovery-for' in args:
                 target.gpu_environment(req, active, 'check', sdk=True)
         self.assertFalse(active.with_name('collector_nvjpeg').exists())
 
-    def test_legacy_storage_default_is_reused_without_prompting_or_creating_it(self):
+    def test_legacy_launcher_path_is_displayed_but_enter_selects_recommendation(self):
         self.apply()
         self.config.unlink()
         script = self.dest/'start_lerobot_official_collect.sh'
-        script.write_text('OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-${HOME}/collector_data}"\n')
+        script.write_text('OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-${HOME}/nas}"\n')
         command('git','-C',self.dest,'-c','user.email=t@local.invalid','-c','user.name=test','commit','-am','legacy default')
         req = dict(self.req,mode='upgrade')
         with patch.object(target,'probe_python',return_value={}), patch.object(target,'factory_settings',return_value={}):
             found = target.discover(req)
         conn = Mock()
         conn.worker.side_effect = lambda phase, q: {'disk':target.storage(q['path'],self.home,allow_create=q['create'],home_only=q['home_only'])}
-        with patch('builtins.input',side_effect=AssertionError), redirect_stdout(io.StringIO()):
-            picked = wizard.select_storage(conn,req,found,False)
+        with patch('builtins.input',return_value='') as prompt, redirect_stdout(io.StringIO()) as log:
+            picked = wizard.select_storage(conn,req,found)
+        prompt.assert_called_once()
+        self.assertIn(f'{self.home}/nas (launcher default)', log.getvalue())
+        self.assertEqual(picked['previous_data'], str(self.home/'nas'))
         self.assertEqual(picked['data'],str(self.home/'collector_data'))
         self.assertFalse(Path(picked['data']).exists())
 
@@ -522,7 +526,7 @@ if action == 'create' and '--recovery-for' in args:
         self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
         self.assertEqual(command(sys.executable,'-IB',wizard.ROOT/'scripts/deploy_site.py'), '/new path\nnvjpeg')
         with self.assertRaisesRegex(ValueError,'Only verified'):
-            deploy_site.runtime_edit(original, {'ROBOT_ID':'changed'}, previous)
+            deploy_site.edit_settings(original, {'ROBOT_ID':'changed'}, previous)
         digest = target.site(self.config)[1]
         actual_exchange = deploy_site.exchange
         def edit_before_swap(a,b):
@@ -570,9 +574,8 @@ if action == 'create' and '--recovery-for' in args:
                 return 'demo@example.invalid:2222'
             if 'Existing deployment' in prompt: return 'main'
             if 'Upgrade branch:' in prompt: self.fail('branch choice was already made')
-            if 'Data parent' in prompt: return str(self.data)
-            if 'Accept local storage' in prompt: return 'local'
-            if 'Is this the target robot?' in prompt: return '' if len(sessions) == 1 else 'YES'
+            if 'Desired recording directory' in prompt: return str(self.home/'cancelled new') if len(sessions) == 3 else ''
+            if 'Is this the target robot?' in prompt: return {1:'', 2:'YES', 3:'exit'}[len(sessions)]
             return ''
         @contextmanager
         def login(conn):
@@ -586,10 +589,14 @@ if action == 'create' and '--recovery-for' in args:
             wizard.main(argv)
             command('git','-C',self.dest,'switch','-c','collector/s3-camera-640')
             wizard.main(argv)
+            original = self.config.read_bytes()
+            wizard.main(argv)  # Pick a different directory, then cancel at final confirmation.
+            self.assertFalse((self.home/'cancelled new').exists())
+            self.assertEqual(self.config.read_bytes(), original)
             self.assertEqual(proof.call_count,3)  # Fresh verification after enrollment; no re-enrollment on upgrade.
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
-        self.assertEqual(sessions,[('demo','example.invalid','2222')]*2)
+        self.assertEqual(sessions,[('demo','example.invalid','2222')]*3)
         self.assertEqual(log.getvalue().count('COLLECTOR DEPLOYMENT SUCCESSFUL'), 2)
         self.assertEqual(log.getvalue().count(f'Verified release: {self.sha}'), 2)
         self.assertIn("After verification: DELETE robot-local branch 'collector/s3-camera-640'",log.getvalue())
@@ -600,7 +607,8 @@ if action == 'create' and '--recovery-for' in args:
         self.assertFalse(any('Chassis model' in p or 'ROS domain' in p or 'Recorder environment name' in p for p in prompts))
         self.assertEqual(target.site(self.config)[0]['ROS_DOMAIN_ID'], '13')
         self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(self.home/'collector_data'))
-        self.assertFalse(any('Data parent' in p for p in prompts))
+        self.assertEqual(sum('Desired recording directory' in p for p in prompts), 3)
+        self.assertIn(f"Recording directory change: {self.home}/collector_data -> {self.home}/cancelled new", log.getvalue())
 
     def test_edit_settings_eof_and_exit_do_not_apply_and_failure_names_step_and_reason(self):
         who = dict(host='autolife-robot-367', user='ubuntu', robot_id='367')
@@ -706,26 +714,75 @@ if action == 'create' and '--recovery-for' in args:
         self.assertTrue(path.is_dir())
         self.assertEqual(self.good_data.read_bytes(),b'never touch recorded data')
 
-    def test_recover_storage_errors_on_the_same_connection_and_keep_saved_path(self):
-        from unittest.mock import Mock
-        conn = Mock()
-        host = dict(home=str(self.home), site={}, disks=[], base=str(self.home/'conda'))
-        def worker(stage, req):
-            if stage == 'disks': return []
+    def storage_choice(self, req, answers, log):
+        host = target.inspect_host(req)
+        def worker(stage, q):
+            self.assertEqual(stage, 'storage')
             try:
-                return {'disk':target.storage(req['path'],self.home,allow_create=req['create'])}
+                return {'disk':target.storage(q['path'], self.home, allow_create=q['create'], home_only=q['home_only'])}
             except ValueError as exc:
                 return {'error':str(exc)}
+        conn = Mock()
         conn.worker.side_effect = worker
-        with patch('builtins.input',side_effect=[str(self.home/'nas'),'shell','r','local']), redirect_stdout(io.StringIO()):
-            settings = wizard.select_storage(conn,{},host,True)
-        conn.shell.assert_called_once_with()
-        self.assertEqual(settings['data'],str(self.home/'collector_data'))
-        self.assertTrue(settings['allow_local'])
-        self.assertFalse(Path(settings['data']).exists())
-        host['site']={'OUTPUT_BASE_DIR':str(self.home/'nas')}
-        with patch('builtins.input',return_value='quit'), self.assertRaisesRegex(ValueError,'preserved'), redirect_stdout(io.StringIO()):
-            wizard.select_storage(conn,{},host,False)
+        with patch('builtins.input', side_effect=answers), redirect_stdout(log):
+            return wizard.select_storage(conn, req, host)
+
+    def test_352_unmounted_nas_can_be_replaced_with_home_without_touching_old_episodes(self):
+        self.mock[2].return_value = 'autolife-robot-352'
+        self.req['robot_id'] = '352'
+        self.apply()
+        nas = self.home/'nas'
+        self.data.rename(nas)
+        original = self.config.read_bytes().replace(shlex.quote(str(self.data)).encode(), shlex.quote(str(nas)).encode())
+        original += b'# keep site customization\nexport VR_SPEECH=0\n'
+        self.config.write_bytes(original)
+        req = dict(self.req, mode='upgrade', sha=self.commit('new release'))
+        log = io.StringIO()
+        req.update(self.storage_choice(req, [''], log))
+        path = self.home/'collector_data'
+        self.assertIn(f'Current recording directory: {nas} (site.env)', log.getvalue())
+        self.assertIn(f'Recommended recording directory: {path}', log.getvalue())
+        self.assertNotIn('Cannot use', log.getvalue())
+        retry_log = io.StringIO()
+        self.assertEqual(self.storage_choice(req, ['keep', ''], retry_log)['data'], str(path))
+        self.assertIn('Possible missing mount', retry_log.getvalue())
+        self.assertFalse(path.exists())
+        approved = target.plan(req)
+        self.assertEqual(approved['changes'], {'OUTPUT_BASE_DIR':str(path)})
+        self.assertEqual(self.config.read_bytes(), original)
+        with self.assertRaisesRegex(ValueError, 'changed since selection'):
+            target.plan(dict(req, previous_data='/different/previous'))
+        (nas/'old task').mkdir()
+        with (nas/'old task/.official_session.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, 'lock is busy'):
+                target.apply_release(req, approved, self.bundle())
+        self.assertFalse(path.exists())
+        with redirect_stdout(io.StringIO()):
+            target.apply_release(req, approved, self.bundle())
+        self.assertEqual(list(path.iterdir()), [])
+        self.assertEqual(self.config.read_bytes(), original.replace(shlex.quote(str(nas)).encode(), shlex.quote(str(path)).encode()))
+        self.assertEqual((nas/self.good_data.name).read_bytes(), b'never touch recorded data')
+
+    def test_custom_directory_requires_review_and_failed_activation_restores_site(self):
+        self.apply()
+        original = self.config.read_bytes()
+        req = dict(self.req, mode='upgrade', sha=self.commit('new release'))
+        custom = self.home/'new custom location'/'recordings'
+        req.update(self.storage_choice(req, ['relative/path', str(custom)], io.StringIO()))
+        with self.assertRaisesRegex(ValueError, 'reviewed|already exist'):
+            target.plan({k:v for k,v in req.items() if k != 'previous_data'})
+        def fail(*_):
+            self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(custom))
+            raise ValueError('fixture activation failed')
+        with patch.object(target, 'activate_upgrade', side_effect=fail), self.assertRaisesRegex(ValueError, 'fixture activation failed'):
+            self.apply(req)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+        self.assertTrue(custom.is_dir())  # Approved empty directory is safe to reuse after a failed activation.
+        req.update(self.storage_choice(req, [str(custom)], io.StringIO()))
+        self.apply(req)
+        self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(custom))
 
     def test_proven_sdk_clone_and_helper_need_no_technical_prompts(self):
         from unittest.mock import Mock
@@ -738,8 +795,10 @@ if action == 'create' and '--recovery-for' in args:
         conn = Mock()
         conn.worker.return_value={'disk':data}
         req=dict(mode='install', robot_id='367')
-        with patch('builtins.input',side_effect=AssertionError), redirect_stdout(io.StringIO()):
+        with patch('builtins.input',return_value='') as prompt, redirect_stdout(io.StringIO()):
             wizard.settings(conn,req,host,False)
+        self.assertEqual(prompt.call_args_list[0].args, (f"Desired recording directory [{self.home}/collector_data]: ",))
+        prompt.assert_called_once()
         self.assertEqual((req['clone'],req['helper'],req['domain']),(str(prefix),str(prefix/'bin/python'),'0'))
         self.assertTrue(req['expect_sdk'])
         self.assertTrue(req['home_only'] and req['allow_local'])
@@ -969,6 +1028,7 @@ class AuthenticationTests(unittest.TestCase):
             guide = (root/'docs'/f'NEW_ROBOT_DEPLOYMENT{suffix}.md').read_text()
             ref = (root/'docs'/f'PARAMETER_REFERENCE{suffix}.md').read_text()
             for text in ('(yes/edit/exit) [yes]', '(keep/main/other/exit) [keep]', 'connect/keep/main/other/exit',
+                         'Desired recording directory [/home/ubuntu/collector_data]:',
                          'COLLECTOR DEPLOYMENT SUCCESSFUL', 'COLLECTOR DEPLOYMENT FAILED'):
                 self.assertIn(text, guide)
                 self.assertIn(text, (root/f'README{suffix}.md').read_text())

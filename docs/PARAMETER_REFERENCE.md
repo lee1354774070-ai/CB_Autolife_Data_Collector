@@ -21,7 +21,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `COLLECTOR_MODE` | `keyboard*` | keyboard, vr, subtask or dagger. Legacy VR_CONTROL/SUBTASKS_JSON inference applies only when mode is omitted. | · |
 | `TASK_NAME` | `mango_pick*` | Help label for the first positional argument (one directory name), not an exported variable. Required for DAgger. | `--task-name` |
 | `TASK_TEXT` | `auto` | Instruction stored with the episode. Overrides the second positional argument, then falls back to the directory name. | `--task-name` |
-| `OUTPUT_BASE_DIR` | `$HOME/collector_data` on the robot | No NAS needed. Site/env overrides the fallback. Output is `<parent>/<task_name>/dataset` with sibling `logs/`. Factory configuration is forbidden. | · |
+| `OUTPUT_BASE_DIR` | `$HOME/collector_data` on the robot | Set at the install/upgrade directory prompt: Enter for the recommendation, `keep` for the current path, or enter an absolute robot path. No data is moved. Site/env overrides the fallback. Output is `<parent>/<task_name>/dataset` with sibling `logs/`. Factory configuration is forbidden. | · |
 | `SUBTASKS_JSON` | `[]` | Ordered JSON array of stage strings. Must be nonempty in explicit subtask mode and empty in other explicit modes. | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | Physical number. Factory launcher uses numeric hostname suffix or 283; DAgger resolution otherwise falls back to 300. Always set explicitly on a new robot. | · |
 | `ROBOT_TYPE` | `autolife_s2*` | Only `autolife_s2` and `autolife_s3`. When appending episodes it must match `meta/info.json` exactly. Does not change state/action or the DAgger control profile. | `--robot-type` |
@@ -190,7 +190,7 @@ The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses i
 | `--user`, `--port` | `ubuntu`, `22` | Optional non-root login and SSH port. Only OpenSSH prompts for the login password. |
 | `--identity` | `~/.ssh/id_ed25519` | Local private key path; create if missing after approval; only the public half is enrolled. |
 | `--conda` | detect | Override the robot's Conda **executable** path. |
-| `--advanced` | off | Review or override technical settings and storage; also available via `edit` then `settings` at final confirmation. |
+| `--advanced` | off | Review or override technical settings; also available via `edit` then `settings` at final confirmation. The recording directory is always prompted on install/upgrade. |
 | `--shell` | off | After verification, enter the robot shell in the same terminal; `exit` returns. |
 | `--dry-run` | off | Show offline workflow; no SSH, writes or remote validation. |
 | `--prepare-key` | off | Create a missing workstation key or display the existing public half and fingerprint, entirely offline. May use `--identity`, not `--dry-run`. |
