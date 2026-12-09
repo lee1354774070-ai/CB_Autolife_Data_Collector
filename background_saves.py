@@ -324,6 +324,13 @@ def encode_job(root, job, lock_fd):
     with accelerated_rgb_encoding(ds, encoder) as encoding_receipt:
         ds.save_episode(parallel_encoding=encoder is None)
     ds.finalize()
+    quality = spec['receipt'].get('camera_quality', {})
+    if any(s['filled'] for s in quality.get('cameras', {}).values()) or quality.get('truncated'):
+        # Keep long repair lists out of queue receipts, status IPC and progress logs.
+        relative = Path('annotations/jpeg_repairs') / f'episode_{expected:06d}.json'
+        destination = path / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.link(capture / relative, destination)  # Fails closed if missing or already committed.
     repair = spec['receipt'].get('jpeg_frame_fill')
     if repair is not None:
         from collector.sensors.jpeg_frame_fill import write_fill_manifest

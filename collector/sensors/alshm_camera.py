@@ -21,7 +21,7 @@ CHANNELS = {
 
 
 class AlshmCameraReader:
-    def __init__(self, camera_names, logger=None):
+    def __init__(self, camera_names, logger=None, *, allow_incomplete_packet=False):
         try:
             from autolife_robot_sdk import GLOBAL_VARS
             from autolife_robot_sdk.shm import ReadStatus, ShmError
@@ -31,6 +31,7 @@ class AlshmCameraReader:
             raise RuntimeError("ALSHM requires the vendor SDK 3.x in the recorder's Python environment") from exc
         self.readers = []
         self.logger = logger
+        self.allow_incomplete_packet = allow_incomplete_packet
         self.open_camera_channel = open_camera_channel
         self.decoded_wrists = {}
         self.jpeg_sources = {}
@@ -214,6 +215,12 @@ class AlshmCameraReader:
             received_sec = time.time()
             planes = {plane.sensor_id: plane for plane in result.frame.planes}
             if not sensors.keys() <= planes.keys():
+                if self.allow_incomplete_packet:
+                    # Withhold the entire publication. Never pair its RGB plane
+                    # with depth from another capture. The row planner owns limits.
+                    for name in sensors.values():
+                        self._remember(name, None, received_sec, "incomplete_packet", gaps)
+                    continue
                 raise ValueError(f"{channel} is missing a required image plane")
             if len(sensors) > 1 and len({(planes[i].width, planes[i].height) for i in sensors}) != 1:
                 raise ValueError(f"{channel} RGB and depth have different native resolutions")

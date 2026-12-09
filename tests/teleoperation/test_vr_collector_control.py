@@ -355,6 +355,13 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.session.state, 'unknown')
         self.assertFalse(self.sent)
 
+    def test_camera_gap_preserves_prefix_for_save_not_a_subtask_mark(self):
+        self.session.accept_status(self.receipt('start', stamp=100))
+        self.session.accept_event(dict(event='episode_truncated', wall_time=101, reason='camera unavailable'))
+        self.assertEqual(self.session.state,'truncated')
+        self.session.command('a_short', 102)
+        self.assertEqual(self.sent[-1][0], 'save')
+
     def test_failed_workspace_is_invalid_but_uncertain_publication_is_unknown(self):
         for uncertain, state in ((False, 'invalid'), (True, 'unknown')):
             receipt = self.receipt('save', stamp=100 + int(uncertain), message='save failed: full disk')

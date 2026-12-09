@@ -30,7 +30,7 @@ def Mock(*args, **kwargs):
     kwargs.setdefault("hand_sensors", None)
     kwargs.setdefault("tactile_events", None)
     node = BaseMock(*args, **kwargs)
-    for name in ('_read_legacy_shm_frames', '_drain_tactile_events', '_prepare_subtasks', '_check_save_storage'):
+    for name in ('_read_legacy_shm_frames', '_drain_tactile_events', '_prepare_subtasks', '_check_save_storage', '_camera_quality'):
         setattr(node, name, namespace[name].__get__(node))
     return node
 from queue import SimpleQueue, Empty
@@ -51,7 +51,7 @@ methods = [item for cls in tree.body if isinstance(cls, ast.ClassDef)
            and item.name in {'start_episode', '_reset_episode_state', 'mark_subtask', 'seal_batch',
                              'save_current_episode', 'discard_current_episode', 'finish', '_clear_warmup_images',
                              '_invalidate_episode', '_record_tick', '_record_frame', '_log_sync', '_flush_sync_log',
-                             '_poll_background_saves', '_drain_tactile_events', '_prepare_subtasks', '_check_save_storage'}]
+                             '_poll_background_saves', '_drain_tactile_events', '_prepare_subtasks', '_check_save_storage', '_camera_quality'}]
 methods.extend(item for cls in tree.body if isinstance(cls, ast.ClassDef)
                for item in cls.body if isinstance(item, ast.FunctionDef)
                and item.name in {'_write_command_status', 'process_control_commands', '_control_fifo_loop', '_validate_resume_schema', '_poll_shm_images', '_read_legacy_shm_frames', 'start_image_capture'})

@@ -150,10 +150,11 @@ def main():
                      'reason': getattr(node, 'episode_invalid_reason', None)}
             result['trials'].append(trial)
             if node.jpeg_fill is not None:
-                trial['jpeg_frame_fill'] = node.jpeg_fill.record
+                trial['camera_quality'] = node._camera_quality()
             trial['last_gc_pause'] = dict(getattr(node, '_recent_gc_pause', {}))
             print(json.dumps(trial), flush=True)
-            if opts.save_validation and not trial['invalid'] and trial['frames'] and not yielding.is_set():
+            if (opts.save_validation and not trial['invalid'] and not trial.get('camera_quality', {}).get('truncated')
+                    and trial['frames'] and not yielding.is_set()):
                 trial['saved'] = node.save_current_episode('authorized-validation-only')
             else:
                 trial['discarded'] = node.discard_current_episode('passive-validation-discard')

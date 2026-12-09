@@ -103,10 +103,20 @@ class DaggerLabels:
             self.labels.append(dict(label))
         return stamp
 
+    def _label_at(self, stamp_ns):
+        return max((x for x in reversed(self.labels) if self.started_ns <= x["timestamp_ns"] <= stamp_ns),
+                    key=lambda x: x["timestamp_ns"], default=None)
+
+    def same_camera_authority(self, source_ns, anchor_ns):
+        """Borrow pixels only when command provenance covers both instants."""
+        first, last = self._label_at(source_ns), self._label_at(anchor_ns)
+        keys = ('trial_id', 'authority_epoch', 'control_source', 'is_intervention', 'intervention_id')
+        return bool(first and last and source_ns >= last['authority_timestamp_ns']
+                    and all(first[k] == last[k] for k in keys))
+
     def frame(self, anchor_sec: float, deltas_ms: dict[str, float], max_age_sec: float) -> dict[str, int | list[int]]:
         anchor = round(anchor_sec * 1e9)
-        label = max((x for x in reversed(self.labels) if self.started_ns <= x["timestamp_ns"] <= anchor),
-                    key=lambda x: x["timestamp_ns"], default=None)
+        label = self._label_at(anchor)
         if label is None or anchor - label["timestamp_ns"] > max_age_sec * 1e9:
             raise ValueError("missing or stale DAgger label")
         if self.trial_id and label["trial_id"] != self.trial_id:

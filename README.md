@@ -38,6 +38,7 @@ Already have a checkout? Run `git pull --ff-only` in it before launching the wiz
 | `WITH_FORCE`, `WITH_TACTILE` | Enable force/torque or tactile observations on equipped robots. `TACTILE_EVENT_THRESHOLD_N` labels contact; it does not limit gripper force. |
 | `ACTION_MODE` | Factory modes: `status_target`. DAgger: `joint`. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | Normally `30` FPS, `hand_left` and `0.03` s. Check the stream before increasing tolerance. |
+| `ALLOW_JPEG_FRAME_FILL` | Default `0` (strict). Set `1` to fill isolated camera gaps from past genuine images, including the reference. At most 3 consecutive rows per camera and 100 ms; see [recording](docs/COLLECTOR_USAGE.md). |
 | `TASK_TEXT`, `OUTPUT_BASE_DIR` | Overall task instruction and recording parent on the robot. Use the same dataset name, schema, chassis and FPS to append. |
 
 On the **workstation**, start interactively or preset the required sensors. Review the preview and type `yes` to start; Enter cancels **this recording prompt**.

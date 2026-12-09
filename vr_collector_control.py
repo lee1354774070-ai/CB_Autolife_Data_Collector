@@ -183,10 +183,13 @@ class VrSession:
 
     def command(self, command, now):
         if command == "a_short":
-            if self.state != "recording":
+            if self.state == "truncated":
+                command = "save"
+            elif self.state != "recording":
                 self.speak("请按A开始录制")
                 return
-            command = "mark_subtask"
+            else:
+                command = "mark_subtask"
         elif command == "a_long":
             if self.state == "idle" and self.start_at is None:
                 self.speak("请按A开始录制")
@@ -409,7 +412,7 @@ class VrSession:
         # countdown, recording state, or pending command.
 
     def accept_event(self, event):
-        if not isinstance(event, dict) or event.get("event") != "episode_invalidated":
+        if not isinstance(event, dict) or event.get("event") not in ("episode_invalidated", "episode_truncated"):
             return
         key = (event.get("wall_time"), event.get("reason"))
         if key == self.event_key or float(event.get("wall_time", 0)) <= self.status_time:
@@ -419,8 +422,14 @@ class VrSession:
         # a stale success cue after the operator has been told to discard.
         self.status_time = float(event.get("wall_time", 0))
         self.buttons.reset()
-        self.state = "invalid"
         self.start_at = None
+        if event["event"] == "episode_truncated":
+            self.state = "truncated"
+            self.log(f"[CAMERA GAP] {event['reason']}; save or discard the retained prefix")
+            self.speak("相机断流，录制已暂停，可保存已录部分或丢弃")
+            self.feedback("error")
+            return
+        self.state = "invalid"
         self.log(f"[EPISODE INVALID] {event.get('reason')}; discard before starting again")
         self.speak("录制异常，请停止遥操并丢弃")
         self.feedback("error")

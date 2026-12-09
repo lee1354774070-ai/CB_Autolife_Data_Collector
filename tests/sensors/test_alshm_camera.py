@@ -82,6 +82,19 @@ class WristRecoveryTest(unittest.TestCase):
         self.assertEqual(len(reader.read_frames()), 1)
         reader.open_camera_channel.assert_not_called()
 
+    def test_incomplete_sdk_pair_never_emits_a_lone_plane(self):
+        for enabled in (True, False):
+            reader=self.make_reader(None)
+            reader.allow_incomplete_packet=enabled
+            reader.history={n:deque(maxlen=16) for n in ('rgbd_head_color','rgbd_head_depth')}
+            reader.readers=[('head',reader.readers[0][1],dict(enumerate(reader.history)))]
+            if enabled:
+                self.assertEqual(reader.read_frames(),[])
+                self.assertTrue(all(rows[-1]['read_status']=='incomplete_packet' for rows in reader.diagnostics().values()))
+            else:
+                with self.assertRaisesRegex(ValueError,'missing a required image plane'):
+                    reader.read_frames()
+
     def test_history_is_bounded_and_includes_native_gap_without_a_frame(self):
         reader = self.make_reader(None)
         reader.readers[0][1].read.side_effect = [

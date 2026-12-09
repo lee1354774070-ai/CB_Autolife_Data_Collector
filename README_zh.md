@@ -38,6 +38,7 @@ python3 scripts/deploy_collector.py --shell
 | `WITH_FORCE`、`WITH_TACTILE` | 有相应硬件时分别开启六维力和触觉数据。`TACTILE_EVENT_THRESHOLD_N` 标记接触事件，不限制夹爪力度。 |
 | `ACTION_MODE` | 原厂遥操作通常用 `status_target`；DAgger 用 `joint`。 |
 | `COLLECT_FPS`、`SYNC_REFERENCE_CAMERA`、`MAX_SYNC_DELTA_SEC` | 常用 `30` 帧/秒、`hand_left` 和 `0.03` 秒。若经常超差，先检查相机数据流。 |
+| `ALLOW_JPEG_FRAME_FILL` | 默认 `0`（严格）。设为 `1` 可用过去真帧补相机缺口，参考路也可补；每路最多连续 3 帧，且不超过 100 ms。[使用说明](docs/COLLECTOR_USAGE_zh.md)。 |
 | `TASK_TEXT`、`OUTPUT_BASE_DIR` | 整条 episode 的任务指令，以及机器人上的数据父目录。续录需沿用数据集名、机型、帧率和字段配置。 |
 
 在**电脑终端**启动采集向导，可交互选择，也可预填传感器。采集预览处输入 `yes` 才会启动；这里直接回车是取消。

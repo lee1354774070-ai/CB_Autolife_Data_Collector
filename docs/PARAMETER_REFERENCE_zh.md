@@ -68,7 +68,7 @@ python3 scripts/setup_collector_env.py --help
 | `IMAGE_POLL_FPS` | `120 / DAgger 60` | 读取共享内存的轮询 Hz；只缓存新发布的帧，不等于录制 FPS。 | `--image-poll-fps` |
 | `JPEG_DECODER` | `auto` | auto 启动探针优先 nvjpeg、失败可退 opencv；显式 nvjpeg/opencv 固定后端；strict_cpu 需构建严格 libjpeg 检查器。ROS 已解码。 | `--jpeg-decoder` |
 | `JPEG_DEVICE` | `cuda:0` | nvJPEG 的 CUDA 设备；与 MP4 编码器无关。 | `--jpeg-device` |
-| `ALLOW_JPEG_FRAME_FILL` | `0` | 1 仅允许每条一次非参考 RGB 坏 JPEG 用同路上一真实图（0–40 ms）代替，记录来源行和有符号时间差；不放宽其他同步条件。 | `--allow-jpeg-frame-fill` |
+| `ALLOW_JPEG_FRAME_FILL` | `0` | 1 对所有相机（含参考路及配对 RGB-D）的坏 JPEG、错位、跳帧用过去真帧补。整条不限次数，每路连续最多 3 行；整行时间跨度 ≤ min(3/FPS, 0.1 秒)。记录帧号和有符号时间差，不改变 state/action 时刻。 | `--allow-jpeg-frame-fill` |
 | `SYNC_REFERENCE_CAMERA` | `hand_left*` | 参考路必须活跃；不指定优先左手、否则首个活跃相机。常用 hand_left、hand_right、rgbd_head_color，启用深度可选 rgbd_head_depth。 | `--sync-reference-camera` |
 | `MAX_SYNC_DELTA_SEC` | `0.03` | 参考时间与其他流配对的最大时间差（秒）；不是启动超时。 | `--max-sync-delta-sec` |
 | `MAX_IMAGE_AGE_SEC` | `0.15` | 图像最大新鲜度（秒）；不同于通道间匹配误差。 | `--max-image-age-sec` |

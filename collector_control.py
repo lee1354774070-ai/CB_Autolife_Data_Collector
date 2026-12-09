@@ -191,6 +191,12 @@ def wait_for_ready_file(ready_path: Path, process_pid: int, timeout_sec: float) 
     raise TimeoutError(f"Recorder did not become state-ready within {timeout_sec:g}s; check {ready_path}")
 
 
+def camera_quality_text(quality):
+    counts = ", ".join(f"{name}: {v['filled']} (longest {v['max_consecutive']})"
+                       for name, v in quality['cameras'].items())
+    return "Camera repairs: " + (counts or "none") + ("; truncated prefix" if quality['truncated'] else "")
+
+
 def format_status(status: dict[str, Any]) -> str:
     """Render a save/discard acknowledgement as concise English terminal text."""
 
@@ -230,6 +236,9 @@ def format_status(status: dict[str, Any]) -> str:
             lines.append(f"Annotation file: {subtask_status.get('annotation_file', 'unknown')}")
         elif subtask_status.get("next_subtask"):
             lines.append(f"Current subtask: {subtask_status['next_subtask']}")
+    quality = status.get("camera_quality")
+    if quality is not None:
+        lines.append(camera_quality_text(quality))
     if event == "mark_subtask":
         return "\n".join(lines)
     lines.append("Task episode counts:")
@@ -397,6 +406,9 @@ def consume_episode_event(event_path: Path) -> str:
 
     event = json.loads(event_path.read_text(encoding="utf-8"))
     event_path.unlink(missing_ok=True)
+    if event.get("event") == "episode_truncated":
+        return (f"[CAMERA GAP] {event['reason']} | {event['buffered_frames']} valid rows retained. "
+                "Recording paused. S saves the prefix; D discards it.")
     if event.get("event") == "episode_invalidated":
         return (
             f"[EPISODE INVALID] {event.get('buffered_frames', 0)} buffered frames | "

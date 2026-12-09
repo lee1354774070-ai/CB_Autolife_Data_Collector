@@ -29,4 +29,4 @@ read -r -p 'Right camera JPEG: ' RIGHT_JPEG
   --jpeg "$LEFT_JPEG" "$RIGHT_JPEG" --hz 30 --iterations 300 --runs 1
 ```
 
-Check end-to-end latency, P95/P99, deadline misses and pixel differences at the intended capture rate. `ALLOW_JPEG_FRAME_FILL=1` is a separate quality setting for isolated bad peer JPEGs; it is not a decoder setting.
+Check end-to-end latency, P95/P99, deadline misses and pixel differences at the intended capture rate. [Camera repair](COLLECTOR_USAGE.md) (`ALLOW_JPEG_FRAME_FILL=1`) is independent of the JPEG decoder; do not use it to hide a backend failure.

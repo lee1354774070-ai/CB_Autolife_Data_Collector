@@ -56,11 +56,15 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 | `ACTION_MODE` | Factory `status_target`; DAgger `joint` | Factory uses targets reported in the joint state packet and measured gripper positions. DAgger records the controlled joint/gripper command stream and provenance. A state fallback is not an expert label. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | 30 FPS, normally `hand_left`, 0.03 s | Dataset rate, not a driver setting. Peer cameras must match; joints are interpolated at the anchor timestamp. Do not mask a stalled stream by widening tolerance. |
 | `IMAGE_SOURCE`, `JPEG_DECODER`, `VIDEO_ACCELERATOR` | Factory camera auto-detection; `auto`; `cpu` | Legacy SHM uses `shm`; SDK 3.x uses `alshm`. Capture-time JPEG decode and save-time MP4 encoding are independent. Verify the selected backends. |
-| `ALLOW_JPEG_FRAME_FILL` | 0 (strict) | 1 permits at most one isolated bad non-reference RGB JPEG to use a genuine preceding image from the same camera within 40 ms. Index and signed delta are audited. Not a generic dropped-frame repair; normal 30 ms matching guards remain. |
+| `ALLOW_JPEG_FRAME_FILL` | 0 (strict) | Set to 1 for corrupt JPEGs, skew or dropped images on any camera. Only borrow a genuine past image from that camera, without moving state/action time or crossing DAgger takeover. Select head RGB/depth together. Normal matching stays at 30 ms by default. |
 | `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Local `$HOME/collector_data` unless explicitly configured; background save defaults to 1 | Check the actual path and free space. For old data explicitly reuse the original parent. `save_queued` is not a durable commit; wait for final save/exit. |
 | `VR_SPEECH`, `VR_START_DELAY_SEC` | 1, 3 s | Factory robot TTS and start countdown; independent of speech on the workstation (CLI or management page). |
 
 Choose sampling rate, joint/camera layout, action source, additional sensors and annotation schema before starting. Use a new directory for different fields, dimensions, FPS or action semantics. Commission with strict sync first.
+
+For camera repair, prefix the usual command with `ALLOW_JPEG_FRAME_FILL=1`. There is no episode-wide quota. Each camera may hold for at most three consecutive rows; the span from the earliest to latest of all source images **and the target time** must fit both three frame periods and 100 ms. A missing reference slot stays on the recording clock. Repairs need comparable source timestamps, not just arrival times.
+
+On an unrepairable camera gap, S saves the valid prefix and D discards it; DAgger holds and saves the prefix without a task outcome or automatic handback. An empty prefix cannot be saved. Inspect counts, longest runs, original timestamps and the stop reason in `dataset/annotations/jpeg_repairs/episode_*.json`. A null `source_frame_index` means a genuine FIFO exposure was not previously written as a row; use `source_stamp_ns` to identify it.
 
 ## Four modes: choose the entry point and controls
 

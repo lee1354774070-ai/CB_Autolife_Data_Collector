@@ -39,10 +39,30 @@ def decode_camera_jpegs(copied, depth_cameras, decoder):
     return {id(f): image for (_, f), image in zip(batch, images, strict=True)}
 
 
-def is_bad_jpeg_error(exc):
+def _header_rejected(exc):
+    return isinstance(exc, RuntimeError) and bool(re.fullmatch(
+        r'(?:Error while decoding JPEG images: )?Failed to get image info: (?:3|10)', str(exc).split('\n', 1)[0]))
+
+
+def is_bad_jpeg_error(exc, data=None):
     # Never classify allocation, device, dimension or generic batch failures
     # as a bad exposure. Match only errors produced by our decoders.
     msg = str(exc).split('\n', 1)[0]
+    if data is not None and _header_rejected(exc):
+        # nvJPEG may reject an unsupported but valid JPEG at the same stage.
+        # Confirm malformed headers independently without decompressing pixels.
+        from io import BytesIO
+        try:
+            from PIL import Image, UnidentifiedImageError
+        except ImportError:
+            return False
+        try:
+            with Image.open(BytesIO(data)):
+                return False
+        except UnidentifiedImageError:
+            return True
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            return False  # Ambiguous parser failure: fail closed with the original error.
     return (isinstance(exc, ValueError) and (
                 msg.endswith(': missing JPEG SOI/EOI') or msg == 'OpenCV could not decode the MJPEG frame'
                 or msg.startswith(('Strict JPEG decode failed: Corrupt JPEG data:',
@@ -52,11 +72,11 @@ def is_bad_jpeg_error(exc):
                 r'(?:Error while decoding JPEG images: )?Failed to decode jpeg stream: 3', msg)))
 
 
-def isolate_bad_jpeg(copied, depth, decoder, failure, eligible):
-    """Exceptional path only: isolate ONE bad payload, verifying the same backend is healthy."""
-    if not is_bad_jpeg_error(failure):
+def isolate_bad_jpegs(copied, depth, decoder, failure):
+    """Identify each corrupt packet without masking an unhealthy decoder."""
+    if not (is_bad_jpeg_error(failure) or _header_rejected(failure)):
         return None
-    decoded, bad = {}, None
+    decoded, bad = {}, set()
     for row in copied:
         name, _, frame, _ = row
         if name in depth or frame.pixel_format != PIXEL_FORMAT_MJPEG:
@@ -64,10 +84,10 @@ def isolate_bad_jpeg(copied, depth, decoder, failure, eligible):
         try:
             decoded.update(decode_camera_jpegs([row], depth, decoder))
         except Exception as exc:
-            if not is_bad_jpeg_error(exc) or bad is not None or not eligible(name, frame):
+            if not is_bad_jpeg_error(exc, frame.data):
                 return None
-            bad = frame
-    if bad is None:
+            bad.add(id(frame))
+    if not bad:
         return None  # A transient batch failure is not evidence of a corrupt input.
     if not decoded:
         # Single-JPEG polls are common. Probe only on the fault path. These

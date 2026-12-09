@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from collector_control import SessionPaths, read_recorder_pid, send_fifo_command, wait_for_status
+from collector_control import SessionPaths, camera_quality_text, read_recorder_pid, send_fifo_command, wait_for_status
 from recording_paths import data_root, guard_recording_paths
 from .gateway.transport import LocalConnection
 from .robot_profile import recorder_cpus, resolve_robot
@@ -144,10 +144,18 @@ def record(args, env, robot, conn, base):
             check()
             try:
                 event = json.loads((base / ".official_episode_event.json").read_text())
-                if event.get("wall_time", 0) >= started and event.get("event") == "episode_invalidated":
-                    raise RuntimeError(f"episode invalid: {event.get('reason')}; no handback")
             except (FileNotFoundError, ValueError):
-                pass
+                event = {}
+            if event.get("wall_time", 0) >= started:
+                if event.get("event") == "episode_truncated":
+                    lease.call("freeze")
+                    receipt = command("save")  # Never attach success to an interrupted trial.
+                    command("seal")
+                    if "camera_quality" in receipt:
+                        print(camera_quality_text(receipt["camera_quality"]), flush=True)
+                    raise RuntimeError("camera gap: prefix saved; holding, no automatic handback")
+                if event.get("event") == "episode_invalidated":
+                    raise RuntimeError(f"episode invalid: {event.get('reason')}; no handback")
             outcome = lease.gesture
             if interactive and not outcome and select.select([sys.stdin], [], [], 0.08)[0]:
                 line = sys.stdin.readline()
@@ -168,6 +176,10 @@ def record(args, env, robot, conn, base):
         )
         receipt = command("discard" if outcome == "discard" else "save", metadata)
         command("seal")  # 'save_queued' alone is not a committed episode.
+        if "camera_quality" in receipt:
+            print(camera_quality_text(receipt["camera_quality"]), flush=True)
+        if receipt.get("camera_quality", {}).get("truncated"):
+            raise RuntimeError("camera gap: prefix saved; holding, no automatic handback")
         # Release the recorder before returning authority; interruption/unknown ACK stays HOLD.
         send_fifo_command(paths.control_fifo, "quit")
         if child.wait(timeout=330):

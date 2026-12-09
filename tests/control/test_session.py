@@ -1,6 +1,7 @@
 """The session talks to a real FIFO subprocess and Unix lease, not to motor services."""
 
 from argparse import Namespace
+import json
 import os
 import signal
 import subprocess
@@ -43,9 +44,9 @@ for line in os.fdopen(fd):
 
 class SessionTest(unittest.TestCase):
     def test_only_durable_acknowledgement_releases_authority(self):
-        for fail in (True, False):
+        for fail, truncated in ((True,False),(False,False),(False,True)):
             with (
-                self.subTest(fail=fail),
+                self.subTest(fail=fail,truncated=truncated),
                 tempfile.TemporaryDirectory() as tmp,
                 patch.dict(os.environ, XDG_RUNTIME_DIR=tmp),
             ):
@@ -81,8 +82,13 @@ class SessionTest(unittest.TestCase):
                         except FileNotFoundError:
                             lines = ""
                         if "start " in lines:
-                            with a.lock:
-                                a.gesture = "success"
+                            if truncated:
+                                event=base/".official_episode_event.json"
+                                if not event.exists():
+                                    event.write_text(json.dumps(dict(event="episode_truncated",wall_time=time.time())))
+                            else:
+                                with a.lock:
+                                    a.gesture = "success"
                         if "seal " in lines:
                             with a.lock:
                                 observed.append((a.session is not None, a.frozen, a.mode))
@@ -94,20 +100,26 @@ class SessionTest(unittest.TestCase):
                 handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT)}
                 try:
                     with patch("dagger.session.subprocess.Popen", side_effect=spawn):
-                        if fail:
+                        if truncated:
+                            with self.assertRaisesRegex(RuntimeError, "prefix saved; holding"):
+                                record(args, env, robot, conn, base)
+                        elif fail:
                             with self.assertRaisesRegex(RuntimeError, "seal not confirmed"):
                                 record(args, env, robot, conn, base)
                         else:
                             record(args, env, robot, conn, base)
                     t.join(5)
                     self.assertEqual(observed, [(True, True, "HOLD")])
-                    self.assertEqual(a.blocked, fail)
+                    self.assertEqual(a.blocked, fail or truncated)
                     lines = (base / "observed").read_text().splitlines()
                     self.assertEqual(
                         [line.split()[0] for line in lines],
-                        ["start", "save", "seal"] + ([] if fail else ["quit"]),
+                        ["start", "save", "seal"] + ([] if fail or truncated else ["quit"]),
                     )
-                    self.assertIn('"task_success":true', lines[1])
+                    if truncated:
+                        self.assertNotIn('task_success',lines[1])
+                    else:
+                        self.assertIn('"task_success":true', lines[1])
                 finally:
                     conn.close()
                     srv.close()

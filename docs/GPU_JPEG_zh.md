@@ -29,4 +29,4 @@ read -r -p 'Right camera JPEG: ' RIGHT_JPEG
   --jpeg "$LEFT_JPEG" "$RIGHT_JPEG" --hz 30 --iterations 300 --runs 1
 ```
 
-按目标录制帧率比较端到端耗时、P95/P99、超期次数及像素差异。`ALLOW_JPEG_FRAME_FILL=1` 单独控制非参考相机偶发坏 JPEG 时的补帧，不是解码器设置。
+按目标录制帧率比较端到端耗时、P95/P99、超期次数及像素差异。[相机补帧](COLLECTOR_USAGE_zh.md)（`ALLOW_JPEG_FRAME_FILL=1`）独立于解码器，不能用来掩盖解码器故障。

@@ -68,7 +68,7 @@ python3 scripts/setup_collector_env.py --help
 | `IMAGE_POLL_FPS` | `120 / DAgger 60` | Polling Hz for shared-memory publications, not saved FPS. New frames are buffered once. | `--image-poll-fps` |
 | `JPEG_DECODER` | `auto` | auto probes nvJPEG then OpenCV on startup; nvjpeg/opencv force a backend; strict_cpu needs the built strict libjpeg reader. ROS input is already decoded. | `--jpeg-decoder` |
 | `JPEG_DEVICE` | `cuda:0` | CUDA device for nvJPEG; independent of MP4 encoding. | `--jpeg-device` |
-| `ALLOW_JPEG_FRAME_FILL` | `0` | 1 allows one isolated bad peer RGB JPEG per episode to hold a genuine preceding image (0–40 ms). Source row and signed delta are recorded; other sync rules stand. | `--allow-jpeg-frame-fill` |
+| `ALLOW_JPEG_FRAME_FILL` | `0` | 1 enables causal repair on all cameras, including reference and paired RGB-D, for bad JPEGs, skew or gaps. No episode quota; max 3 consecutive rows/camera and row span ≤ min(3/FPS, 0.1 s). Frame indices and signed offsets are audited; state/action timing is unchanged. | `--allow-jpeg-frame-fill` |
 | `SYNC_REFERENCE_CAMERA` | `hand_left*` | Anchor must be active. Prefer hand_left; otherwise the first active stream. Built-ins: hand_left, hand_right, rgbd_head_color, optionally rgbd_head_depth. | `--sync-reference-camera` |
 | `MAX_SYNC_DELTA_SEC` | `0.03` | Maximum matching skew in seconds relative to the anchor; not a startup timeout. | `--max-sync-delta-sec` |
 | `MAX_IMAGE_AGE_SEC` | `0.15` | Maximum image age in seconds; distinct from cross-camera skew. | `--max-image-age-sec` |
