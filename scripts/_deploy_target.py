@@ -19,16 +19,18 @@ import tempfile
 
 from recording_paths import guard_recording_paths, mounts
 if __package__:
-    from .deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
+    from .deploy_env_state import PROTECTED, can_resume, install_target, package_access, prefix_id, private_python, receipt
     from .deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                              remove_previous_branch, rollback_ref)
     from . import deploy_gpu as gpu
+    from . import deploy_host as host_setup
     from .deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 else:
-    from deploy_env_state import PROTECTED, can_resume, install_target, package_access, receipt
+    from deploy_env_state import PROTECTED, can_resume, install_target, package_access, prefix_id, private_python, receipt
     from deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                             remove_previous_branch, rollback_ref)
     import deploy_gpu as gpu
+    import deploy_host as host_setup
     from deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 
 
@@ -106,26 +108,33 @@ def identity(req):
     return dict(host=name, user=account, home=str(Path.home()), robot_id=requested or (suffix[1] if suffix else None))
 
 
+def find_conda(req, home):
+    candidates = [absolute(req["conda"])] if req.get("conda") else [
+        shutil.which("conda"), *host_setup.conda_paths(home), Path("/opt/conda/bin/conda"), Path("/opt/miniconda3/bin/conda")]
+    for p in dict.fromkeys(Path(x) for x in candidates if x):
+        if p.is_file() and os.access(p, os.X_OK):
+            try:
+                base = absolute(subprocess.check_output([p, "info", "--base"], text=True, timeout=15,
+                                                        stderr=subprocess.DEVNULL).strip())
+                if base.is_dir():
+                    return p, base
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue  # Do not overwrite an interrupted or unrelated base.
+    return None, None
+
+
 def inspect_host(req):
     who = identity(req)
     home = Path(who["home"])
-    require(platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64") and ROS.is_file(),
-            "Requires a vendor-provisioned Linux x86_64 robot with ROS 2 Jazzy.")
+    require(platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64"), "Requires a Linux x86_64 robot.")
+    require(ROS.is_file(), "Host ROS 2 Jazzy setup is missing.")
     idle()
     for parent in ((home / SETTINGS).parent.parent, (home / SETTINGS).parent):
         require(not parent.is_symlink(), f"Refusing to provision through a symlink: {parent}")
     settings, digest = site(home / SETTINGS)
     require(settings.get("ROBOT_ID", req["robot_id"]) == req["robot_id"], "Existing site.env belongs to a different robot.")
-    candidates = [absolute(req["conda"])] if req.get("conda") else [
-        shutil.which("conda"), *(home / d / "bin/conda" for d in ("miniconda3", "anaconda3", "miniforge3", "mambaforge")),
-        Path("/opt/conda/bin/conda"), Path("/opt/miniconda3/bin/conda")]
-    conda = next((Path(x) for x in candidates if x and Path(x).is_file() and os.access(x, os.X_OK)), None)
+    conda, base = find_conda(req, home)
     require(conda, "Conda not found.")
-    try:
-        base = absolute(subprocess.check_output([conda, "info", "--base"], text=True, timeout=15).strip())
-        require(base.is_dir(), "Conda base missing")
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise ValueError("Conda not found.") from exc
     repo = home / REPO
     old = checkout(repo)
     legacy_data = None
@@ -256,6 +265,72 @@ def discover(req):
                 interpreters=[probe_python(x) for x in dict.fromkeys(paths) if x])
 
 
+def new_site(req, home):
+    return req["mode"] == "install" and not any(os.path.lexists(home / p) for p in (REPO, SETTINGS))
+
+
+def inspection(req):
+    """Prefer the traditional host environment. Only bootstrap a fresh, identified factory layout."""
+    who = identity(req)
+    home = Path(who["home"])
+    fresh = new_site(req, home)
+    try:
+        found = discover(req)
+    except ValueError as exc:
+        if str(exc) not in ("Host ROS 2 Jazzy setup is missing.", "Conda not found."):
+            raise
+        conda, _ = find_conda(req, home)
+        if fresh and not (req.get("conda") and not conda):
+            idle()
+            layout = host_setup.factory(who["robot_id"])
+            if layout:
+                if conda and package_access(conda) == "offline":
+                    raise ValueError("Host prerequisites are missing and the site is offline; not downloading.")
+                config = host_setup.plan(home, layout, conda)
+                require(config, "Host ROS or Conda files are inconsistent with installed packages; review the host.")
+                host_setup.sdk_spec(layout)  # Fail before sudo or downloads for an unsupported SDK.
+                return {"host_setup": config}
+        if str(exc) == "Conda not found.":
+            return {"needs_conda": True}
+        raise
+    if fresh and not any(p["sdk"] and p["cloneable"] and Path(p["path"]).parents[1].name in ("robot_env", "robot_env_v3")
+                         for p in found["interpreters"]):
+        try:
+            layout = host_setup.factory(who["robot_id"])
+        except host_setup.DockerUnavailable:
+            if found["alshm"] and not any(p["sdk"] for p in found["interpreters"]):
+                raise
+            return found  # An unrelated/inaccessible local Docker is not a prerequisite on legacy sites.
+        if layout:
+            config = host_setup.plan(home, layout, found["conda"])
+            if config:
+                require(package_access(found["conda"]) != "offline", "Missing host prerequisites on an offline site.")
+                host_setup.sdk_spec(layout)
+                return {"host_setup": config}
+            spec = host_setup.sdk_spec(layout)
+            found.update(factory_layout=layout, factory_sdk=spec)
+            domain = found["factory"].get("ROS_DOMAIN_ID")
+            require(domain in (None, layout["domain"]), "Host and factory container ROS domains disagree.")
+            found["factory"]["ROS_DOMAIN_ID"] = layout["domain"]
+    return found
+
+
+def prepare_host(req):
+    who = identity(req)
+    home = Path(who["home"])
+    require(new_site(req, home), "Host bootstrap is only for a new installation.")
+    fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        current = inspection(req).get("host_setup")
+        require(current and current == req.get("approved_host"), "Host prerequisites or containers changed; review again.")
+        idle()
+        with tempfile.TemporaryDirectory(prefix=".collector-host-", dir=home) as tmp:
+            host_setup.prepare(current, Path(tmp))
+    finally:
+        os.close(fd)
+
+
 def gpu_environment(req, active, operation, sdk):
     """Keep a working decoder. Only a broken GPU package stack needs a private clone."""
     require(req["camera"] != "ros" or req["backend"] != "nvjpeg",
@@ -370,7 +445,17 @@ def plan(req):
         require(not differing, "site.env differs (" + ", ".join(differing) + "); not overwriting operator configuration.")
     use_sdk = req["camera"] == "alshm" or (req["camera"] == "auto" and (host["alshm"] or req.get("expect_sdk") is True))
     operation = "resume" if resume else ("check" if existing else "create")
-    runtime = gpu_environment(req, prefix, operation, use_sdk)
+    container_sdk = req.get("container_sdk")
+    if container_sdk:
+        require(use_sdk and new_site(req, home) and not req.get("clone") and name not in PROTECTED,
+                "Container SDK installation requires a private fresh-site recorder.")
+        layout = host_setup.factory(req["robot_id"])
+        require(layout and layout == req.get("factory_layout") and layout["domain"] == req["domain"]
+                and host_setup.sdk_spec(layout) == container_sdk, "Factory identity, domain or SDK changed since inspection.")
+        require(not existing or resume or (record and record["status"] == "ready" and private_python(prefix)
+                and record.get("prefix_id") == prefix_id(prefix)), "Not installing a camera SDK in an unmanaged environment.")
+    runtime = gpu_environment(dict(req, missing_sdk=False) if container_sdk else req, prefix, operation,
+                              use_sdk and not container_sdk)
     selected = prefix.with_name(runtime["name"])
     values["LEROBOT_PY"] = str(selected / "bin/python")
     if runtime["hardware"]:
@@ -391,7 +476,8 @@ def plan(req):
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
                 storage=disk, previous_data=previous,
                 resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if record else None,
-                runtime=runtime, changes=changes if host["site_digest"] else {}, environment=operation)
+                runtime=runtime, changes=changes if host["site_digest"] else {}, environment=operation,
+                container_sdk=container_sdk, factory_layout=req.get("factory_layout") if container_sdk else None)
 
 
 def enroll(home, pub):
@@ -447,6 +533,14 @@ def qualify(candidate, state):
             cmd.append("--resume")
     env = dict(os.environ, CONDA_ALWAYS_COPY="true", PIP_NO_INPUT="1") if state["environment"] != "check" else None
     subprocess.run(cmd, check=True, cwd=candidate, env=env)
+    if state.get("container_sdk"):
+        prefix = Path(state["settings"]["LEROBOT_PY"]).parents[1]
+        rec = receipt(prefix)
+        require(rec and rec["status"] == "ready" and private_python(prefix) and rec.get("prefix_id") == prefix_id(prefix)
+                and prefix.name not in PROTECTED, "SDK target is not the verified installer-owned recorder environment.")
+        layout = host_setup.factory(state["settings"]["ROBOT_ID"])
+        require(layout == state["factory_layout"], "Factory containers changed during qualification.")
+        host_setup.install_sdk(prefix, layout, state["container_sdk"])
     if rt["reason"]:
         prefix = Path(state["settings"]["LEROBOT_PY"]).parents[1]
         require(gpu.repair_operation(prefix, receipt(prefix), rt["owner"], rt["clone"] or None) == "check",
@@ -543,6 +637,22 @@ def activate_upgrade(dest, bundle, old, release, *roots):
     print("Previous commit retained at", rollback, flush=True)
 
 
+def check_cameras(req):
+    who = identity(req)
+    home = Path(who["home"])
+    conf, _ = site(home / SETTINGS)
+    require(conf.get("ROBOT_ID") == who["robot_id"] and conf.get("IMAGE_SOURCE") == "alshm",
+            "No matching ALSHM site configuration.")
+    idle(conf.get("OUTPUT_BASE_DIR"))
+    py = absolute(conf.get("LEROBOT_PY"))
+    script = home / REPO / "scripts/check_host_cameras.py"
+    env = dict(os.environ, ROBOT_ID=who["robot_id"], ROS_DOMAIN_ID=conf["ROS_DOMAIN_ID"],
+               JPEG_DECODER=conf.get("JPEG_DECODER", "auto"), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    subprocess.run(["bash", "-ec", 'source "$1"; export LD_LIBRARY_PATH="$2/lib:$LD_LIBRARY_PATH"; exec "$3" -B -s "$4"',
+                    "collector-camera-check", ROS, py.parents[1], py, script], stdin=subprocess.DEVNULL, env=env,
+                   cwd=script.parents[1], check=True, timeout=30)
+
+
 def apply_release(req, approved, stream):
     state = plan(req)
     require(state == approved, "Target changed since confirmation. Review a new plan.")
@@ -636,14 +746,12 @@ def main():
             reason = (f"ROS probe exited with status {exc.returncode}." if isinstance(exc, subprocess.CalledProcessError)
                       else "ROS probe timed out." if isinstance(exc, subprocess.TimeoutExpired) else str(exc))
             sys.exit(f"Teleop inputs: NOT VERIFIED. {reason}")
+    elif phase == "cameras":
+        check_cameras(req)
     elif phase == "inspect":
-        try:
-            found = discover(req)
-        except ValueError as exc:
-            if "Conda not found" not in str(exc):
-                raise
-            found = {"needs_conda": True}
-        print(json.dumps(found))
+        print(json.dumps(inspection(req)))
+    elif phase == "prepare_host":
+        prepare_host(req)
     elif phase == "disks":
         print(json.dumps(disk_choices(Path.home())))
     elif phase == "storage":

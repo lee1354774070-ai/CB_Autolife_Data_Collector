@@ -2,7 +2,7 @@
 
 [English](NEW_ROBOT_DEPLOYMENT.md) · [部署后的使用教程](COLLECTOR_USAGE_zh.md) · [全部参数](PARAMETER_REFERENCE_zh.md)
 
-全程只用**电脑的一个终端**，不需要再开窗口登录机器人，也不需要 NAS 或事先准备公钥。只有电脑需要访问此 GitHub 仓库。机器人须能通过 SSH 到达，并有原厂 x86-64 Linux、非 root 帐号、ROS 2 Jazzy、Git、Conda 和对应驱动/SDK。新建环境需要可用的软件包源。向导不会刷机或启动硬件服务。
+全程只用**电脑的一个终端**，不需要再开窗口登录机器人，也不需要 NAS 或事先准备公钥。只有电脑需要访问这个代码仓库。传统镜像复用宿主机的 ROS 2 Jazzy、Git、Conda 和原厂 SDK；[新刷的容器化原厂镜像](#factory-host)可以自动补装宿主机依赖。向导不会刷机或启动硬件服务。
 
 <a id="wizard"></a>
 ## 1. 准备电脑
@@ -48,6 +48,14 @@ python3 scripts/deploy_collector.py --shell
 
 **每一步怎么填：** 不会显示下表所有问题。能从机器确认的项目不需要填，只有需要操作人员判断时才问。
 
+<a id="factory-host"></a>
+**新刷的原厂容器化镜像（367 这类布局）：**
+
+1. 在电脑运行上面的命令，填机器人当前 IP，核对 SSH 指纹；需要时在本终端输入登录密码。宿主机需要普通 SSH 帐号、系统 Python 3.12、curl、本机 Docker 读取权限和软件包网络；补系统包时需要 sudo。原厂手臂和视觉容器须已运行并共享宿主机网络与 IPC，向导不会代为启动。
+2. 缺系统依赖时，第一份预览显示要装哪些包和 Miniforge 的路径。核对机器人后回车，只批准**宿主机准备**。遇到 sudo 提示就输入机器人帐号密码。已有可用 Conda 会复用；不整机升级、不装驱动、不改密码。
+3. 第二份预览才是正式部署。提示机型时按机身标签填（367 填 `s3`）；存储目录回车接受 `~/collector_data`。ROS 域从手臂容器读取。ALSHM 使用视觉容器内匹配的 CPython 3.12 SDK：优先核验原始 wheel，否则逐文件核验已安装包的 RECORD。**不需要填写容器里的克隆路径。** 核对代码、环境和数据路径后确认。
+4. 分别看软件与合成 Parquet/MP4 验证、真实关节状态/目标、头部和双手 RGB 连续帧解码。某路 `NOT VERIFIED` 不能算实机采集通过，即使软件安装成功。全程不启动录制、不移动机器人。中断后重跑同一条命令；此前已确认安装的系统包会保留，不覆盖来源不明的环境。仅首次安装走此流程，SSH 连接和分支升级不会装系统包。
+
 | 看到的提示 | 填什么、怎么判断 |
 |---|---|
 | `Enter your robot's IP address:` | 只填机器人的当前 IP，例如 `192.168.48.177`（仅示例），然后回车。默认 SSH 帐号为 `ubuntu`、端口为 `22`。使用 DNS 或非默认帐号、端口时，见[部署参数说明](PARAMETER_REFERENCE_zh.md)。 |
@@ -58,7 +66,7 @@ python3 scripts/deploy_collector.py --shell
 | Conda、克隆源、原厂辅助 Python（探测失败才问） | 向导会查找常用 Conda 安装并在候选解释器（含 `robot_env_v3`）里试导入。新环境需要 ALSHM 时，克隆源须为含真实相机 SDK 的 Python 3.12 Conda 环境名或绝对前缀；不知道就选 `q`，别猜。辅助 Python 填**可执行文件**，仅键盘直读相机可填 `-`。找不到 Conda 时可填机器人端 **conda 程序**绝对路径、输入 `shell` 当场检查，或 `q` 停止。不修改原厂环境。 |
 | `Current recording directory` / `Recommended recording directory` | 前者是当前站点配置的路径（或旧启动器能读出的默认路径），不代表该盘已挂载；`(not configured)` 表示未配置。后者是**机器人上**的推荐位置，通常为 `/home/ubuntu/collector_data`。 |
 | `Desired recording directory [/home/ubuntu/collector_data]:`（新装和升级都会问） | **直接回车**选推荐目录，即使当前目录不同；**输入 `keep`** 沿用当前目录，适合继续录入原数据集。也可直接填机器人上的绝对路径，例如已挂载数据盘上的 `/mnt/data/recordings`。不清楚有哪些盘可输入 `list`，确认用途后填编号；`quit` 取消。不合适的路径会回到本题，不需要开 Shell 或编辑文件。 |
-| 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新输入地址并核验新目标；`edit` → `settings` 修改当前机器的设置并重新预览。`exit` 在登记密钥和安装前取消。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
+| 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新核验地址；`edit` → `settings` 修改当前机器的设置。`exit` 取消 Collector 安装，不会回滚此前已单独确认的宿主机软件。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
 | 预览中的 `Package access` | `SITE`：确认后允许下载缺包。机器人[自动为 Torch 选择官方或南大镜像](ENVIRONMENT_SETUP_zh.md#torch-downloads)，Conda 仍用原有源。`OFFLINE`：只用本地包，不测速、不联网重试。没有第二次补包提问。 |
 | `COLLECTOR DEPLOYMENT SUCCESSFUL` | 环境和 LeRobot 合成数据读写通过，并已确认机器人启用的提交。只读遥操检查单独报告；带 `--shell` 时随后进入机器人终端，接着做[部署后验收](#after-install)。 |

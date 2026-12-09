@@ -2,7 +2,7 @@
 
 [简体中文](NEW_ROBOT_DEPLOYMENT_zh.md) · [Operating the installed Collector](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md)
 
-Use **one terminal on the workstation**. No separate robot login, pre-existing public key or NAS is required. Only the workstation needs access to this GitHub repository. Use a reachable, vendor-provisioned x86-64 Linux robot with a non-root SSH account, ROS 2 Jazzy, Git, Conda and the relevant vendor drivers/SDK. Creating an environment requires access to its package sources. The wizard does not reimage robots or start robot services.
+Use **one terminal on the workstation**. No separate robot login, pre-existing public key or NAS is required. Only the workstation needs access to this repository. Traditional robots use host ROS 2 Jazzy, Git, Conda and the factory SDK. [Fresh factory-container robots](#factory-host) can bootstrap the missing host components. The wizard does not reimage robots or start robot services.
 
 <a id="wizard"></a>
 ## 1. Prepare the workstation
@@ -48,6 +48,14 @@ python3 scripts/deploy_collector.py --shell
 
 **What to type, in order.** Most technical fields are not prompts on a provisioned robot.
 
+<a id="factory-host"></a>
+**Fresh factory-container image (367 layout):**
+
+1. Run the command above on the workstation. Enter the current IP, verify the SSH fingerprint, and enter the SSH password only if prompted. The robot needs a normal SSH account, system Python 3.12, curl, local Docker read access, network/package sources and sudo for missing system packages. The factory arm and media containers must already be running with host network/IPC. The wizard never starts them.
+2. If the host needs packages, the first preview names them and shows the Miniforge destination. Check the robot identity; Enter approves **only this host preparation step**. Type the robot account password at the native sudo prompt. Existing usable Conda is reused. No full OS upgrade, password change or driver installation is requested.
+3. At the Collector preview choose the chassis model from its physical label if asked (`s3` for 367); Enter selects `~/collector_data`. The arm container supplies the ROS domain. For ALSHM, the media container supplies the matching CPython 3.12 SDK: verified original wheel if available, otherwise RECORD-verified installed files. Do not enter a container path as the host clone source. Confirm the displayed release, environment and storage.
+4. Check three separate results: software/synthetic Parquet and MP4, live joint state/targets, and fresh decoded head/left/right RGB frames. A successful installation with an input marked `NOT VERIFIED` is **not** a live capture pass. No physical motion or episode is requested. After an interruption rerun the same command. Previously approved host packages remain; foreign or incomplete environments are not overwritten. Only a fresh site uses this bootstrap, never SSH-only access or branch upgrades.
+
 | When you see… | What to type and why |
 |---|---|
 | `Enter your robot's IP address:` | Type just the robot's current IP, e.g. `192.168.48.177` (example only), then press Enter. The default SSH login is `ubuntu`, port `22`. For DNS or a different login or port, see the [workstation options](PARAMETER_REFERENCE.md). |
@@ -58,7 +66,7 @@ python3 scripts/deploy_collector.py --shell
 | Conda / clone source / helper Python, **only if unresolved** | The wizard checks standard Conda locations and imports in candidate interpreters (including `robot_env_v3`). For ALSHM, a new environment needs a Python 3.12 Conda prefix with the actual vendor camera SDK; supply a known prefix/name or `q`, not a guessed path. For helper, enter a Python executable or `-` for keyboard/direct cameras only. A missing Conda prompt accepts the absolute **conda executable**, `shell` to inspect here, or `q` to stop. No vendor environment is written. |
 | `Current recording directory` / `Recommended recording directory` | Read the configured path (or the previous launcher's default); `(not configured)` means neither was found. This is not proof that a saved mount is available. The recommendation is on the **robot**, normally `/home/ubuntu/collector_data`. |
 | `Desired recording directory [/home/ubuntu/collector_data]:` (install **and** upgrade) | **Enter** accepts the recommended local directory, even if the old path is different. **`keep`** retains the displayed current path, e.g. to resume an existing dataset. Or type a robot absolute path such as `/mnt/data/recordings` on a mounted data disk. `list` shows writable mounts; enter a number only after verifying its purpose. `quit` cancels. Invalid selections return to this question; no shell or file editing is required. |
-| Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. At `Is this the target robot? (yes/edit/exit) [yes]:`, **Enter or `yes` approves**. `edit` → `target` reconnects and verifies a new address; `edit` → `settings` revises this robot’s plan. `exit` cancels before key enrollment or installation. Explicit `--robot-id`, `--user` and `--port` still apply after editing. |
+| Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. At `Is this the target robot? (yes/edit/exit) [yes]:`, **Enter or `yes` approves**. `edit` → `target` reconnects; `edit` → `settings` revises this plan. `exit` cancels the Collector installation, not any previously approved host preparation. Explicit `--robot-id`, `--user` and `--port` still apply after editing. |
 | `Enter passphrase…` (missing or encrypted workstation key) | This is for the **local private key**, not the robot password. Follow workstation policy; new passphrases are entered twice. The wizard sends only the public half, avoids duplicates, then proves a fresh key-only login. No private key or robot password is uploaded/stored by the wizard. |
 | `Package access` in the final plan | `SITE`: approve missing packages. The robot [chooses official or NJU for Torch](ENVIRONMENT_SETUP.md#torch-downloads); Conda keeps its configured channels. `OFFLINE`: no speed tests, downloads or online retry. No second prompt. |
 | `COLLECTOR DEPLOYMENT SUCCESSFUL` | The installed commit was verified on the robot after the environment and synthetic LeRobot checks. A passive teleop check is reported separately; with `--shell` the wizard then opens the robot shell. Continue at [acceptance](#after-install). |

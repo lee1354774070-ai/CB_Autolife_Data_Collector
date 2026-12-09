@@ -784,6 +784,40 @@ if action == 'create' and '--recovery-for' in args:
         self.apply(req)
         self.assertEqual(target.site(self.config)[0]['OUTPUT_BASE_DIR'], str(custom))
 
+    def test_fresh_factory_reruns_after_sdk_failure_and_never_activates_early(self):
+        layout = dict(domain="0", media={"id":"a"*64}, arm={"id":"b"*64})
+        spec = dict(version="3.0.7+build0",filename="autolife_robot_sdk-3.0.7+build0-cp312-cp312-linux_x86_64.whl")
+        host = dict(target.inspect_host(self.req), factory={"ROBOT_TYPE":"s3","ROS_DOMAIN_ID":"0"},
+                    interpreters=[],factory_layout=layout,factory_sdk=spec)
+        req = self.req.copy()
+        with patch.object(wizard,"select_storage",return_value={}), patch("builtins.input",side_effect=AssertionError), \
+                redirect_stdout(io.StringIO()):
+            wizard.settings(Mock(),req,host,False)
+        self.assertEqual((req["clone"],req["container_sdk"],req["camera"]),("",spec,"alshm"))
+        prefix = self.home/"conda/envs/collector"
+        with patch.object(target.host_setup,"factory",return_value=layout), patch.object(target.host_setup,"sdk_spec",return_value=spec):
+            state = target.plan(req)
+            self.assertEqual((state["environment"],state["container_sdk"]),("create",spec))
+            with patch.object(target,"qualify",side_effect=ValueError("Corrupt SDK")), self.assertRaisesRegex(ValueError,"Corrupt SDK"):
+                target.apply_release(req,state,self.bundle())
+            self.assertFalse(self.dest.exists())
+            self.assertFalse(self.config.exists())
+            (prefix/"bin").mkdir(parents=True)
+            (prefix/"bin/python").touch(mode=0o700)
+            with self.assertRaisesRegex(ValueError,"unmanaged"): target.plan(req)
+            marker_for(prefix).write_text(json.dumps(dict(status="ready",prefix_id=prefix_id(prefix),spec={"prefix":str(prefix)})))
+            marker_for(prefix).chmod(0o600)
+            again=target.plan(req)
+            self.assertEqual(again["environment"],"check")
+            with patch.object(target.subprocess,"run"), patch.object(target.host_setup,"install_sdk") as attach:
+                target.qualify(self.src,again)
+            attach.assert_called_once_with(prefix,layout,spec)
+            with patch.object(target,"qualify"):
+                target.apply_release(req,again,self.bundle())
+            self.assertEqual(target.git(self.dest,"rev-parse","HEAD"),self.sha)
+            self.assertEqual(target.site(self.config)[0]["ROBOT_TYPE"],"autolife_s3")
+            self.assertEqual(self.good_data.read_bytes(),b"never touch recorded data")
+
     def test_proven_sdk_clone_and_helper_need_no_technical_prompts(self):
         from unittest.mock import Mock
         prefix = self.home/'conda/envs/robot_env_v3'

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import codecs
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 if __package__:
     from .deploy_git import branch_refs, can_advance, has_entrypoints
@@ -29,7 +31,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
 WORKER_MODULES = (ROOT / "recording_paths.py", *(WORKER.with_name(name + ".py") for name in
-                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site")))
+                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site", "deploy_sdk", "deploy_host")))
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
 
 
@@ -188,13 +190,16 @@ class Connection:
                     self.worker("unstage", payload)
                 except (OSError, RuntimeError) as exc:
                     print(f"Bundle cleanup not confirmed: {exc}", file=sys.stderr)
-        bootstrap = ("import sys, types\nfor name in sys.argv.pop(1).split(','):\n"
-                     " m = sys.modules[name] = types.ModuleType(name)\n"
-                     " exec(sys.argv.pop(1), m.__dict__)\nexec(sys.argv.pop(1))")
-        program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, ",".join(p.stem for p in WORKER_MODULES),
-                              *(p.read_text() for p in WORKER_MODULES), WORKER.read_text(), phase, json.dumps(req)])
-        interactive = phase == "apply"
-        live_output = phase in ("enroll", "apply", "stage", "unstage", "teleop")
+        # One compact argv fits Linux's single-argument limit, independent of
+        # shell quoting, without consuming the binary bundle stream or sudo PTY.
+        sources = [(p.stem, p.read_text()) for p in WORKER_MODULES]
+        blob = base64.b64encode(zlib.compress(json.dumps([sources, WORKER.read_text()]).encode())).decode()
+        bootstrap = ("import base64,json,sys,types,zlib\nmods,main=json.loads(zlib.decompress(base64.b64decode(sys.argv.pop(1))))\n"
+                     "for name,src in mods:\n m=sys.modules[name]=types.ModuleType(name)\n"
+                     " m.__source__=src\n exec(src,m.__dict__)\nexec(main)")
+        program = shlex.join(["python3", "-I", "-B", "-c", bootstrap, blob, phase, json.dumps(req)])
+        interactive = phase in ("apply", "prepare_host")
+        live_output = interactive or phase in ("enroll", "stage", "unstage", "teleop", "cameras")
         result = checked(self.session() + ["-tt" if interactive else "-T", self.host, program],
                          capture=not live_output, stream_output=live_output,
                          stdin=None if interactive else (stream or subprocess.DEVNULL))
@@ -447,11 +452,15 @@ def settings(conn, req, host, advanced):
     if not helper and (camera == "ros" or saved.get("START_HAND_PRODUCER") == "1"):
         raise ValueError("ROS bridge or hand producer requires a helper interpreter.")
     sdk = next((p for p in usable if p["sdk"] and p["cloneable"]), None)
-    expect_sdk = camera == "alshm" or camera == "auto" and (host["alshm"] or any(p["sdk"] for p in usable) and not host["legacy"])
+    layout = host.get("factory_layout")
+    expect_sdk = camera == "alshm" or camera == "auto" and (layout or host["alshm"] or any(p["sdk"] for p in usable) and not host["legacy"])
+    if layout and camera == "auto":
+        camera = "alshm"  # A stopped publisher is not evidence of a switch to legacy SHM.
+    container_sdk = host.get("factory_sdk") if expect_sdk and not sdk else None
     clone = ""
     if name not in envs and req["mode"] == "install":
         clone = str(Path(sdk["path"]).parents[1]) if expect_sdk and sdk else ""
-        while advanced or expect_sdk and not clone:
+        while (advanced or expect_sdk and not clone) and not container_sdk:
             value = ask("Clone source (name/prefix, - fresh, q quit)", clone or "-")
             if value == "q":
                 raise ValueError("Cancelled; nothing installed.")
@@ -467,13 +476,14 @@ def settings(conn, req, host, advanced):
             print("Supply a verified Python 3.12 prefix; ALSHM requires the camera SDK.")
     req["missing_sdk"] = bool(name in envs and expect_sdk and not probe(str(base/"envs"/name/"bin/python"))["sdk"])
     req.update(model=model, domain=domain, camera=camera, env_name=name, backend=backend, helper=helper,
-               clone=clone, expect_sdk=expect_sdk, recovery_for=recovery_for)
+               clone=clone, expect_sdk=bool(expect_sdk), recovery_for=recovery_for,
+               container_sdk=container_sdk, factory_layout=layout)
     req.update(select_storage(conn, req, host))
 
 
 def arguments(argv=None):
     p = argparse.ArgumentParser(description="Install, upgrade or reconnect in one workstation terminal.",
-                                epilog="Only native SSH prompts for passwords; they are not stored.")
+                                epilog="SSH and, if host packages are needed, sudo may prompt in this terminal. Passwords are not stored.")
     p.add_argument("--mode", choices=("install", "upgrade", "connect"),
                    help="Install, upgrade (keep or switch robot branch), or access only; default: detect")
     p.add_argument("--host", help="Robot IP address or DNS name; optionally [user@]host[:port]")
@@ -564,6 +574,18 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
     head = req["sha"] = snapshot(ROOT)
     while True:
         found = conn.worker("inspect", req)
+        if prep := found.get("host_setup"):
+            progress.step = "Prepare fresh robot host"
+            print(f"Factory containers share host networking and IPC; ROS domain {prep['layout']['domain']}."
+                  f"\nHost packages: {', '.join(prep['packages']) or '(reuse installed)'}"
+                  f"\nMiniforge: {prep['prefix'] or '(reuse installed)'}"
+                  "\nThis step may download packages and prompt for sudo in this terminal. "
+                  "No container changes, drivers, password changes or robot commands.")
+            answer = confirm_target(conn, who)
+            if answer != "yes":
+                return answer
+            conn.worker("prepare_host", dict(req, approved_host=prep))
+            continue
         if not found.get("needs_conda"):
             break
         value = ask("Conda path, shell to inspect here, or q", "q")
@@ -616,6 +638,9 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
             if approved["environment"] != "check":
                 print(f"Packages: {GPU_PACKAGES}; disk: {GPU_SPACE_GIB} GiB minimum, "
                       f"{found['conda_free_gib']} GiB available. Clone: {rt['clone'] or '(fresh)'}")
+        if req.get("container_sdk"):
+            print(f"Import factory camera SDK {req['container_sdk']['version']} into the private recorder only; "
+                  "the media container is read-only.")
         if upgrade and old["branch"] and branch != old["branch"]:
             print(f"After verification: DELETE robot-local branch '{old['branch']}'. "
                   "Its commit remains recoverable; workstation and GitHub branches are unchanged.")
@@ -649,9 +674,13 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         probe_teleop(conn, req, args.teleop_seconds or 5)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"Teleop inputs: NOT VERIFIED ({exc}). Deployment remains verified; rerun --check-teleop separately.")
-    finally:
-        banner("COLLECTOR DEPLOYMENT SUCCESSFUL", f"Robot: {who['host']} (ID {who['robot_id']})",
-               f"Robot branch: {branch or '(detached)'}", f"Verified release: {sha}", f"Checkout: {approved['dest']}")
+    if req.get("factory_layout") and req["camera"] == "alshm":
+        try:
+            conn.worker("cameras", req)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f"Live RGB cameras: NOT VERIFIED ({exc}). Deployment remains installed.")
+    banner("COLLECTOR DEPLOYMENT SUCCESSFUL", f"Robot: {who['host']} (ID {who['robot_id']})",
+           f"Robot branch: {branch or '(detached)'}", f"Verified release: {sha}", f"Checkout: {approved['dest']}")
     return "yes"
 
 
@@ -722,9 +751,11 @@ def main(argv=None, *, progress=None):
         if args.check_teleop:
             print("OFFLINE PLAN ONLY: SSH -> verify target -> observe live state, targets and buttons. No SSH or writes.")
         else:
-            print("OFFLINE PLAN ONLY: SSH -> identity and branch -> choose recording directory and verify settings -> confirm"
+            print("OFFLINE PLAN ONLY: SSH -> identity and branch"
+                  " -> review and confirm any missing host prerequisites on a fresh factory-container robot"
+                  " -> choose recording directory and verify settings -> confirm"
                   " -> verify key -> stage code and any required private environment -> synthetic checks"
-                  " -> activate -> passive teleop check. connect = access only. No SSH or writes.")
+                  " -> activate -> passive teleop and applicable camera checks. connect = access only. No SSH or writes.")
         return
     if not sys.stdin.isatty():
         raise ValueError("Use an interactive terminal; do not pipe passwords.")

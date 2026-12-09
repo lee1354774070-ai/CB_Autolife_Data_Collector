@@ -17,6 +17,8 @@ python3 scripts/deploy_collector.py --shell
 
 Already cloned? Run `git pull --ff-only` inside your checkout. At `Enter your robot's IP address:`, enter just the IP (default: `ubuntu`, port `22`). Verify the SSH fingerprint on first contact. New robot: review the proposed installation. Existing robot: choose **once** from `connect/keep/main/other/exit`. Enter opens SSH only; `keep` updates the current branch; `main` switches to main; `other` lists branches.
 
+**Freshly imaged robot with the SDK in Docker?** Use the same command. On the supported Ubuntu 24.04 x86_64 factory layout, the wizard prepares ROS and Conda on the **host**, imports the robot's own camera SDK into the private recorder, and checks live RGB separately from the synthetic dataset test. No container restart or password change. [What to enter](docs/NEW_ROBOT_DEPLOYMENT.md#factory-host).
+
 **GPU JPEG needs no separate installation command.** On a compatible NVIDIA robot the wizard tests actual nvJPEG pixels, reuses a working recorder, or prepares a separate GPU environment after the final confirmation. It never patches the factory environment, installs a driver or silently switches a required GPU decoder to CPU. To require a GPU even when detection finds none: `python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell`. [GPU repair and recovery](docs/NEW_ROBOT_DEPLOYMENT.md#gpu-repair).
 
 When Torch wheels are missing, the same command [compares official and Nanjing University downloads on the robot](docs/ENVIRONMENT_SETUP.md#torch-downloads). No country or mirror input is needed. Offline installs do not run a speed test.

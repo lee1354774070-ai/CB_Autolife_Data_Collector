@@ -7,6 +7,8 @@
 <a id="setup"></a>
 ## 在电脑上部署
 
+**新刷机、原厂 SDK 在 Docker 里（如 367）？** 仍用下面同一条命令。支持的 Ubuntu 24.04 x86_64 原厂布局会在**宿主机**补装 ROS 和 Conda，将本机原厂 SDK 导入独立采集环境，分别检查三路 RGB 和合成数据读写。不改容器、不改密码。[逐步填写示例](docs/NEW_ROBOT_DEPLOYMENT_zh.md#factory-host)
+
 ```bash
 git clone https://github.com/lee1354774070-ai/CB_Autolife_Data_Collector.git
 cd CB_Autolife_Data_Collector
