@@ -12,6 +12,7 @@ import tempfile
 
 SETTINGS = Path(".config/autolife_collector/site.env")
 RUNTIME = ("LEROBOT_PY", "JPEG_DECODER")
+LAUNCH_RUNTIME = (*RUNTIME, "ROBOT_PY")  # Read the helper; upgrades may not rewrite its site setting.
 FIELDS = {"ROBOT_ID", "ROBOT_TYPE", "ROS_DOMAIN_ID", "OUTPUT_BASE_DIR", "ROBOT_PY",
           "START_HAND_PRODUCER", "IMAGE_SOURCE", *RUNTIME}
 
@@ -24,7 +25,7 @@ def site(path, extra_fields=(), *, runtime_only=False):
     raw = path.read_bytes()
     found = {}
     for line in raw.decode().splitlines():
-        if runtime_only and not re.match(r"^\s*(?:export\s+)?(?:LEROBOT_PY|JPEG_DECODER)=", line):
+        if runtime_only and not re.match(r"^\s*(?:export\s+)?(?:LEROBOT_PY|JPEG_DECODER|ROBOT_PY)=", line):
             continue
         words = shlex.split(line, comments=True)
         if words[:1] == ["export"]:
@@ -117,6 +118,6 @@ def site_guard(path, values, digest, changes=None):
 if __name__ == "__main__":
     try:
         settings, _ = site(Path.home() / SETTINGS, runtime_only=True)
-        print(*(settings.get(key, "") for key in RUNTIME), sep="\n")
+        print(*(settings.get(key, "") for key in LAUNCH_RUNTIME), sep="\n")
     except (OSError, ValueError) as exc:
         sys.exit(f"Cannot read Collector runtime: {exc}")

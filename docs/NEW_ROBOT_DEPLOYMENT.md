@@ -80,7 +80,9 @@ Without `--mode`, the existing-robot menu is `connect/keep/main/other/exit`: Ent
 
 - `keep` updates the current branch. `main` switches to main. `other` lists available branches; enter the displayed number or name. `exit` cancels.
 - Check the source branch/SHA and destination before approving. The destination must fast-forward. If no matching workstation branch exists, select an explicit source. A successful switch removes the old **robot-local branch name**, not the GitHub branch; its commit can be inspected as `refs/collector/rollback/<old-sha>`.
-- To resume existing data in its current location, answer `keep` to the **separate storage question**. A dirty or divergent checkout, or an active recording, must be resolved before retrying.
+- To reuse the same recordings, enter `keep` at the **separate storage question**. Stop the recording normally before upgrading.
+- `keep`, `main` and `other` preserve unrelated local edits and untracked files (including `.bak`). If the release also changes a locally edited regular file, review the listed paths: enter `backup` to keep the originals under the printed `~/.collector-upgrade-backups/` directory and install the release versions. Enter or `cancel` leaves them unchanged. Backups are not reapplied automatically.
+- Resolve overlapping staged changes, deletions, links, untracked/ignored files in the way, or a diverged destination branch separately. The wizard does not force, clean, or stop active collectors. For direct launches, a configured `ROBOT_PY` is read from the site file; a value explicitly set in your shell takes priority.
 
 <a id="gpu-repair"></a>
 ### Require GPU JPEG decoding

@@ -21,6 +21,7 @@ Already have a checkout? Run `git pull --ff-only` in it before launching the wiz
 |---|---|
 | `connect/keep/main/other/exit` | Existing robot: Enter or `connect` opens access only; `keep` upgrades the current branch, `main` switches to main, `other` lists branches, `exit` cancels. |
 | `(keep/main/other/exit) [keep]` | With `--mode upgrade`, Enter upgrades the current branch. |
+| `(backup/cancel) [cancel]` | Only for an overlapping unstaged edit: `backup` saves the local file on the robot and installs the release copy. Unrelated edits and backups stay in place. |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | Enter accepts the recommendation. Type `keep` for the current path, or an absolute robot directory. Changing it does not move old data. |
 | `(yes/edit/exit) [yes]` | Check the hostname, robot ID and storage. Enter confirms; `edit` revises the plan. |
 

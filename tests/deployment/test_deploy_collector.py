@@ -448,13 +448,12 @@ if action == 'create' and '--recovery-for' in args:
             self.apply(dict(req,sha=alt))
         check.assert_not_called(); self.assertEqual(target.checkout(self.dest)['sha'],newer)
 
-    def test_dirty_busy_incomplete_mount_and_source_require_review(self):
+    def test_untracked_notes_do_not_block_but_busy_mount_and_branch_guards_remain(self):
         self.apply()
         req = dict(self.req, mode='upgrade')
         (self.dest/'operator.txt').touch()
-        with self.assertRaisesRegex(ValueError,'dirty'):
-            target.plan(req)
-        (self.dest/'operator.txt').unlink()
+        self.apply(req)
+        self.assertTrue((self.dest/'operator.txt').is_file())
         with self.assertRaisesRegex(ValueError,'already exist'):
             target.plan(dict(req,data=str(self.home/'absent')))
         with self.assertRaisesRegex(ValueError,'inside the checkout'):
@@ -477,11 +476,127 @@ if action == 'create' and '--recovery-for' in args:
         with self.config.open('a') as site: site.write('# keep operator changes\n')
         with self.assertRaisesRegex(ValueError, 'changed since confirmation'):
             target.apply_release(req, approved, self.bundle())
-        with patch.object(target, 'qualify', side_effect=lambda *_: (self.dest/'new-file').touch()):
-            with self.assertRaisesRegex(ValueError, 'dirty'):
+        with patch.object(target, 'qualify', side_effect=lambda *_: (self.dest/'revision.txt').write_text('new operator edit')):
+            with self.assertRaisesRegex(ValueError, 'changed after review'):
                 self.apply(req)
         self.assertEqual(command('git','-C',self.dest,'rev-parse','HEAD'), self.sha)
-        self.assertTrue((self.dest/'new-file').is_file())
+        self.assertEqual((self.dest/'revision.txt').read_text(), 'new operator edit')
+
+    def test_367_keep_archives_only_approved_conflict_and_preserves_untracked_backup(self):
+        self.apply()
+        launcher = 'start_lerobot_official_collect.sh'
+        original = (self.dest/launcher).read_bytes()
+        local = original + b'# fallback to system Python\n'
+        (self.dest/launcher).write_bytes(local)
+        bak = self.dest/(launcher+'.bak-20261209')
+        bak.write_bytes(original)
+        (self.src/launcher).write_bytes(original + b'# read the site helper\n')
+        new = self.commit('new launcher')
+        req = self.branch_request(['keep'])
+        with patch('builtins.input', return_value=''), self.assertRaisesRegex(ValueError,'not approved'):
+            self.apply(req)
+        self.assertEqual((self.dest/launcher).read_bytes(), local)
+        self.assertFalse((self.home/'.collector-upgrade-backups').exists())
+        with patch('builtins.input', return_value='backup') as answer:
+            self.apply(req)
+        answer.assert_called_once()
+        self.assertEqual(target.checkout(self.dest), dict(sha=new, branch='main'))
+        self.assertEqual((self.dest/launcher).read_bytes(), (self.src/launcher).read_bytes())
+        archived, = (self.home/'.collector-upgrade-backups').glob('*/'+launcher)
+        self.assertEqual(archived.read_bytes(), local)
+        self.assertEqual(bak.read_bytes(), original)
+        self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+
+    def test_switch_and_other_keep_unrelated_staged_unstaged_and_untracked_files(self):
+        path = 'notes.txt'
+        (self.src/path).write_text('upstream')
+        self.req['sha'] = self.commit('notes')
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field')
+        (self.dest/path).write_text('staged')
+        command('git','-C',self.dest,'add',path)
+        (self.dest/path).write_text('working')
+        bak = self.dest/'notes.bak'
+        bak.write_text('unchanged')
+        self.commit('new main revision')
+        for picks in (['main'], ['other','next-site']):
+            if picks[0] == 'other':
+                command('git','-C',self.src,'switch','-c','next-site')
+                self.commit('another release')
+            req = self.branch_request(picks)
+            with patch('builtins.input',side_effect=AssertionError('unrelated edit prompted')):
+                self.apply(req)
+            self.assertEqual(command('git','-C',self.dest,'show',':notes.txt'), 'staged')
+            self.assertEqual((self.dest/path).read_text(), 'working')
+            self.assertEqual(bak.read_text(), 'unchanged')
+            self.assertEqual(target.checkout(self.dest)['sha'], req['sha'])
+
+    def test_overlapping_staged_and_untracked_changes_are_never_discarded(self):
+        self.apply()
+        live = self.dest/'revision.txt'
+        live.write_text('operator')
+        command('git','-C',self.dest,'add','revision.txt')
+        (self.src/'extra.py').write_text('upstream')
+        self.commit('new release')
+        req = self.branch_request(['keep'])
+        with self.assertRaisesRegex(ValueError,'revision.txt'):
+            self.apply(req)
+        self.assertEqual(command('git','-C',self.dest,'show',':revision.txt'), 'operator')
+        command('git','-C',self.dest,'restore','--staged','--','revision.txt')
+        extra = self.dest/'extra.py'
+        extra.write_bytes(b'important untracked file')
+        with patch('builtins.input',return_value='backup'), self.assertRaises((ValueError,subprocess.CalledProcessError)):
+            self.apply(req)
+        self.assertEqual(target.checkout(self.dest)['sha'],self.sha)
+        self.assertEqual(live.read_text(),'operator')
+        self.assertEqual(extra.read_bytes(),b'important untracked file')
+
+    def test_conflicting_edit_changed_after_approval_is_preserved(self):
+        self.apply()
+        live = self.dest/'revision.txt'
+        live.write_text('approved edit')
+        self.commit('update')
+        req = self.branch_request(['keep'])
+        with patch('builtins.input',return_value='backup'), \
+             patch.object(target,'qualify',side_effect=lambda *_: live.write_text('later edit')), \
+             self.assertRaisesRegex(ValueError,'changed after review'):
+            self.apply(req)
+        self.assertEqual(live.read_text(),'later edit')
+        self.assertFalse((self.home/'.collector-upgrade-backups').exists())
+        self.assertEqual(target.checkout(self.dest)['sha'],self.sha)
+
+    def test_main_switch_conflict_preserves_original_bytes_and_old_branch_recovery(self):
+        self.apply()
+        command('git','-C',self.dest,'switch','-c','field')
+        (self.dest/'revision.txt').write_bytes(b'\x00operator bytes\xff')
+        self.commit('target branch update')
+        req = self.branch_request(['main'])
+        with patch('builtins.input', return_value='backup'):
+            self.apply(req)
+        archived, = (self.home/'.collector-upgrade-backups').glob('*/revision.txt')
+        self.assertEqual(archived.read_bytes(), b'\x00operator bytes\xff')
+        self.assertEqual((self.dest/'revision.txt').read_text(), 'target branch update')
+        self.assertEqual(target.checkout(self.dest)['branch'], 'main')
+        self.assertEqual(command('git','-C',self.dest,'rev-parse',target.rollback_ref(self.sha)), self.sha)
+
+    def test_direct_launcher_uses_site_helper_and_respects_explicit_override(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text('export ROBOT_PY=/usr/bin/python3\nexport LEROBOT_PY=/unused\nexport JPEG_DECODER=nvjpeg\n')
+        env = dict(os.environ, LEROBOT_PY='/existing', JPEG_DECODER='opencv', WITH_UPPER_WAIST='1', WITH_WAIST='1')
+        env.pop('ROBOT_PY', None)
+        for override in (None, '/explicit/python'):
+            if override:
+                env['ROBOT_PY'] = override
+            # Both waist flags intentionally exit before any hardware or data access.
+            run = subprocess.run(['bash','-x',wizard.ROOT/'start_lerobot_official_collect.sh'],
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn('WITH_UPPER_WAIST', run.stderr)
+            if not override:
+                self.assertIn('+ export ROBOT_PY=/usr/bin/python3', run.stderr)
+            else:
+                self.assertNotIn('+ export ROBOT_PY=/usr/bin/python3', run.stderr)
+                self.assertNotIn('deploy_site.py', run.stderr)
 
     def test_background_worker_blocks_deployment_without_any_dataset_lock(self):
         pid = target.PROC/'12345'
@@ -525,6 +640,9 @@ if action == 'create' and '--recovery-for' in args:
                              original.replace(b'/old path',b'/new path') + b'export JPEG_DECODER=nvjpeg\r\n')
         self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
         self.assertEqual(command(sys.executable,'-IB',wizard.ROOT/'scripts/deploy_site.py'), '/new path\nnvjpeg')
+        with self.config.open('a') as out:
+            out.write('export ROBOT_PY=/usr/bin/python3\n')
+        self.assertEqual(command(sys.executable,'-IB',wizard.ROOT/'scripts/deploy_site.py'), '/new path\nnvjpeg\n/usr/bin/python3')
         with self.assertRaisesRegex(ValueError,'Only verified'):
             deploy_site.edit_settings(original, {'ROBOT_ID':'changed'}, previous)
         digest = target.site(self.config)[1]
@@ -655,6 +773,8 @@ if action == 'create' and '--recovery-for' in args:
         command('git', '-C', self.dest, 'add', 'scripts/source_ros_env.sh')
         command('git', '-C', self.dest, '-c', 'user.name=Offline', '-c', 'user.email=test@local.invalid',
                 'commit', '-qm', 'fixture ROS setup')
+        helper.write_text('exit 99 # unverified operator change must not run during passive checks\n')
+        (self.dest/'sitecustomize.py').write_text('raise SystemExit(99)\n')
         with self.config.open('a') as cfg:
             cfg.write('export VR_INPUT_TOPIC=/custom_buttons\nexport RMW_IMPLEMENTATION=selected_rmw\n')
         phases = []

@@ -21,6 +21,7 @@ python3 scripts/deploy_collector.py --shell
 |---|---|
 | `connect/keep/main/other/exit` | 已部署的机器人：回车或 `connect` 只连接；`keep` 升级当前分支；`main` 切到主分支；`other` 列出分支；`exit` 退出。 |
 | `(keep/main/other/exit) [keep]` | 显式指定 `--mode upgrade` 时，回车升级当前分支。 |
+| `(backup/cancel) [cancel]` | 仅当新版也要改同一个普通文件时出现：`backup` 在机器人上保留现场副本并使用新版，回车取消。无关修改和备份原样保留。 |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | 回车选推荐路径；输入 `keep` 沿用现有位置，或输入机器人上的绝对路径。旧数据不会搬迁。 |
 | `(yes/edit/exit) [yes]` | 核对主机名、机身编号与数据盘；回车确认，`edit` 修改，`exit` 退出。 |
 

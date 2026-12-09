@@ -31,7 +31,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
 WORKER_MODULES = (ROOT / "recording_paths.py", *(WORKER.with_name(name + ".py") for name in
-                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site", "deploy_sdk", "deploy_host")))
+                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site", "deploy_worktree", "deploy_sdk", "deploy_host")))
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
 
 
@@ -644,6 +644,12 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         if upgrade and old["branch"] and branch != old["branch"]:
             print(f"After verification: DELETE robot-local branch '{old['branch']}'. "
                   "Its commit remains recoverable; workstation and GitHub branches are unchanged.")
+        local = found.get("local_work")
+        if upgrade and local and local["count"]:
+            print(f"Robot-local changes ({local['count']} entries):",
+                  ", ".join(repr(s) for s in local["examples"]))
+            print("Unrelated files stay in place. If the release also changes an edited file, "
+                  "you will be offered a private backup before it is replaced.")
         if approved["package_access"]:
             print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
                   if approved["package_access"] == "offline" else

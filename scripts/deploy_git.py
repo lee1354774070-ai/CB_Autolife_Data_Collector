@@ -1,13 +1,16 @@
 """Exact release refs and fast-forward checks shared by both ends of a deployment."""
+import os
 import subprocess
 
 
 ENTRYPOINTS = ("scripts/setup_collector_env.py", "start_lerobot_official_collect.sh")
 
 
-def git(repo, *args, capture=True, input_text=None):
+def git(repo, *args, capture=True, input_text=None, nul=False):
     cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "merge.autoStash=false",
            "-c", "submodule.recurse=false", "-C", repo, *args]
+    if nul:
+        return [os.fsdecode(s) for s in subprocess.check_output(cmd).split(b"\0") if s]
     if capture:
         return subprocess.check_output(cmd, text=True, input=input_text).rstrip("\n")
     return subprocess.run(cmd, check=True, text=True, input=input_text)

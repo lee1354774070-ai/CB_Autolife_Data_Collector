@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import json
@@ -23,6 +24,7 @@ if __package__:
     from .deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                              remove_previous_branch, rollback_ref)
     from . import deploy_gpu as gpu
+    from . import deploy_worktree as worktree
     from . import deploy_host as host_setup
     from .deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 else:
@@ -30,6 +32,7 @@ else:
     from deploy_git import (branch_refs, can_advance, check_source_ref, destination_tip, git, has_entrypoints,
                             remove_previous_branch, rollback_ref)
     import deploy_gpu as gpu
+    import deploy_worktree as worktree
     import deploy_host as host_setup
     from deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 
@@ -82,9 +85,9 @@ def checkout(path):
     require(not path.is_symlink() and (path / ".git").is_dir() and not (path / ".git").is_symlink(),
             f"Not a standalone robot checkout: {path}")
     require(Path(git(path, "rev-parse", "--show-toplevel")).resolve() == path.resolve(), "Wrong Git root.")
-    require(not git(path, "status", "--porcelain", "--untracked-files=all"), "Robot checkout is dirty; preserve and review local work.")
     for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "BISECT_START", "sequencer", "index.lock"):
         require(not (path / ".git" / marker).exists(), f"Unfinished Git operation: {marker}")
+    require(not git(path, "ls-files", "--unmerged", "-z", nul=True), "Unresolved Git index; finish the merge first.")
     branch = git(path, "branch", "--show-current")
     return {"sha": git(path, "rev-parse", "HEAD"), "branch": branch}
 
@@ -137,6 +140,8 @@ def inspect_host(req):
     require(conda, "Conda not found.")
     repo = home / REPO
     old = checkout(repo)
+    if old and req["mode"] == "install":
+        require(not worktree.changes(repo, untracked=True), "Existing checkout has local changes. Select upgrade.")
     legacy_data = None
     if req["mode"] == "upgrade" and old and not settings.get("OUTPUT_BASE_DIR"):
         # Inspect only a committed literal fallback; never run the previous launcher.
@@ -250,6 +255,8 @@ def discover(req):
     if req["mode"] == "upgrade" and host["code"]:
         repo = Path(host["home"]) / REPO
         host["branches"] = {name: sha for name, (_, sha) in branch_refs(repo).items()}
+        rows = worktree.changes(repo, untracked=True)
+        host["local_work"] = dict(count=len(rows), examples=rows[:12])
     base, saved = Path(host["base"]), host["site"]
     names = ["robot_env_v3", "robot_env", req.get("env_name") or "collector", "lerobot"]
     if req["mode"] == "install" and not host["code"] and host["site_digest"] is None:
@@ -580,24 +587,23 @@ def check_teleop(req, program):
     env["PROBE_DDS"] = values.get("COLLECT_CYCLONEDDS_URI") or values.get("CYCLONEDDS_URI") or env.get("COLLECT_CYCLONEDDS_URI", "")
     env["PROBE_RMW"] = values.get("RMW_IMPLEMENTATION", "")
     # Same ROS setup and loopback discovery as the documented Collector shell.
-    subprocess.run(["bash", "-ec", 'source "$1" >/dev/null; export LD_LIBRARY_PATH="$2/lib:$LD_LIBRARY_PATH"; '
+    setup = git(repo, "show", "HEAD:scripts/source_ros_env.sh")
+    subprocess.run(["bash", "-ec", 'source /dev/stdin >/dev/null; export LD_LIBRARY_PATH="$1/lib:$LD_LIBRARY_PATH"; '
                     'if [ -n "$PROBE_DDS" ]; then export CYCLONEDDS_URI="$PROBE_DDS"; fi; '
                     'if [ -n "$PROBE_RMW" ]; then export RMW_IMPLEMENTATION="$PROBE_RMW"; fi; '
-                    'shift 2; exec "$@"', "collector-teleop-check", repo / "scripts/source_ros_env.sh", py.parent.parent,
-                    py, "-B", "-s", "-c", program.decode(), "--robot-id", who["robot_id"],
+                   'shift; exec "$@"', "collector-teleop-check", py.parent.parent,
+                   py, "-B", "-s", "-P", "-c", program.decode(), "--robot-id", who["robot_id"],
                     "--domain", domain, "--seconds", str(seconds)],
-                   cwd=repo, env=env, stdin=subprocess.DEVNULL, check=True, timeout=seconds + 10)
+                   cwd="/", env=env, input=setup.encode(), check=True, timeout=seconds + 10)
 
 
-def activate_upgrade(dest, bundle, old, release, *roots):
+def activate_upgrade(dest, old, release, *roots):
     """Leave the old branch intact until final verification. Only fast-forward an existing destination."""
     branch, base, sha = release["branch"], release["base"], release["sha"]
     switching = branch != old["branch"]
     if not switching and sha == old["sha"]:
         return
 
-    git(dest, "fetch", "-q", "--no-tags", str(bundle), release["ref"])
-    require(git(dest, "rev-parse", "FETCH_HEAD") == sha, "Transferred ref changed.")
     rollback = rollback_ref(old["sha"])
     if not git(dest, "for-each-ref", "--format=%(objectname)", rollback):
         git(dest, "update-ref", rollback, old["sha"], "0"*40)
@@ -668,6 +674,11 @@ def apply_release(req, approved, stream):
         old, release = state["old"], state["release"]
         sha, branch = release["sha"], release["branch"]
         check_candidate(candidate, bundle, release)
+        overrides = {}
+        if old:
+            git(dest, "fetch", "-q", "--no-tags", str(bundle), release["ref"])
+            require(git(dest, "rev-parse", "FETCH_HEAD") == sha, "Transferred ref changed.")
+            overrides = worktree.review(dest, old, release)
         if state["runtime"]["reason"] and state["environment"] != "check":
             require((candidate / "scripts/deploy_gpu.py").is_file(),
                     "This release predates isolated GPU repair. Select main or another updated branch.")
@@ -705,12 +716,13 @@ def apply_release(req, approved, stream):
                 "Checkout or destination branch changed during validation; not activating.")
         require(path.is_dir() and storage(str(path), home, home_only=req.get("home_only", False)) == ready,
                 "Data mount changed during validation.")
-        with site_guard(settings, state["settings"], state["site_digest"], state["changes"]):
+        guard = worktree.protected_worktree(dest, old, release, overrides) if old else nullcontext()
+        with guard, site_guard(settings, state["settings"], state["site_digest"], state["changes"]):
             if old is None:
                 subprocess.run(["mv", "-nT", "--", candidate, dest], check=True)
                 require(not candidate.exists(), "A checkout appeared during deployment; not replacing it.")
             else:
-                activate_upgrade(dest, bundle, old, release, *roots)
+                activate_upgrade(dest, old, release, *roots)
             require(git(dest, "rev-parse", "HEAD") == sha and git(dest, "branch", "--show-current") == branch,
                     "Final branch or commit verification failed; inspect the checkout.")
         if old and old["branch"] and old["branch"] != branch:
@@ -722,6 +734,9 @@ def apply_release(req, approved, stream):
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 raise ValueError(f"Switch verified, but old branch cleanup did not finish: {exc}. Inspect {dest}.") from exc
             print(f"Removed previous robot-local branch: {old['branch']}", flush=True)
+        if old and worktree.changes(dest):
+            print("Non-conflicting tracked edits remain on the robot. The verified release is the Git commit; "
+                  "the working files also include those edits.", flush=True)
         print(f"VERIFIED {state['host']}  {dest}  {branch or '(detached)'}  {sha}\nSite: {settings}\nPython: {state['settings']['LEROBOT_PY']}\n"
               "Synthetic LeRobot round trip passed; this receipt does not verify physical teleoperation or motion.", flush=True)
 
