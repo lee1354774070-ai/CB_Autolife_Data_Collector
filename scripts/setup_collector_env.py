@@ -22,11 +22,12 @@ import sys
 import tempfile
 
 if __package__:
-    from . import torch_download
+    from . import conda_download, torch_download
     from ._clone_packages import BASE_ARROW
     from .deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
     from .deploy_gpu import CUDA_WHEEL, GPU_SPACE_GIB, TORCH, VISION, device
 else:
+    import conda_download
     import torch_download
     from _clone_packages import BASE_ARROW
     from deploy_env_state import PROTECTED, can_resume, marker_for, package_access, prefix_id, private_python, receipt
@@ -133,7 +134,7 @@ def confirm_package_access(conda, requested, preview):
     if not sys.stdin.isatty():
         raise RuntimeError('Package downloads require confirmation: use --package-access site or offline.')
     try:
-        reply = input('Use cached packages and download missing ones (Torch: official or NJU mirror)? '
+        reply = input('Use cached packages and download missing ones (public conda-forge and Torch may use mirrors)? '
                       '[download/offline, Enter cancels]: ').strip().lower()
     except EOFError:
         reply = ''
@@ -148,7 +149,7 @@ def create_environment(command, prefix):
     prefix.mkdir(mode=0o700)
     owned = prefix_id(prefix)
     try:
-        run(command, diagnose_clone='--offline' in command)
+        run(conda_download.for_create(command, prefix.parent.parent), diagnose_clone='--offline' in command)
         if prefix_id(prefix) != owned or not private_python(prefix):
             raise RuntimeError('Conda did not create the expected Python environment.')
         return owned
@@ -339,12 +340,14 @@ def main(argv=None):
                 commands=[[str(value) for value in command] for command in commands])
     access = confirm_package_access(conda, args.package_access, args.dry_run)
     print('Package access: ' + ('OFFLINE (local packages only).' if access == 'offline' else
-                               'SITE (reuse installed packages; auto-select official or NJU for missing Torch wheels).'), flush=True)
+                               'SITE (fresh public conda-forge: upstream/Tsinghua; missing Torch wheels: official/NJU).'), flush=True)
     commands = install_commands(conda, prefix, backend, source, offline=access == 'offline')
     if args.dry_run:
         if prefix.exists() or marker.exists():
             raise RuntimeError('Target exists; choose another --name or use --check')
         print(f'Plan only: environment={prefix}, backend={backend}, clone={source or "-"}.')
+        if not source and access == 'site':
+            print('Conda step: compare routes only for standard public conda-forge, after confirmation. No probe in preview.')
         for i, command in enumerate(commands):
             if i == 1 and access == 'site':
                 print('Torch step: check installed versions; choose official or NJU for missing wheels after confirmation. No probe in preview.')

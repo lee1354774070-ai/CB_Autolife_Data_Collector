@@ -68,7 +68,7 @@ python3 scripts/deploy_collector.py --shell
 | `Desired recording directory [/home/ubuntu/collector_data]:`（新装和升级都会问） | **直接回车**选推荐目录，即使当前目录不同；**输入 `keep`** 沿用当前目录，适合继续录入原数据集。也可直接填机器人上的绝对路径，例如已挂载数据盘上的 `/mnt/data/recordings`。不清楚有哪些盘可输入 `list`，确认用途后填编号；`quit` 取消。不合适的路径会回到本题，不需要开 Shell 或编辑文件。 |
 | 最终部署预览 | 核对主机/编号、版本、型号/ROS 域、解释器、相机和磁盘**实际来源**。看到 `Is this the target robot? (yes/edit/exit) [yes]:` 时，**回车或 `yes` 确认**。`edit` → `target` 重新核验地址；`edit` → `settings` 修改当前机器的设置。`exit` 取消 Collector 安装，不会回滚此前已单独确认的宿主机软件。已显式传入的 `--robot-id`、`--user` 和 `--port` 仍然生效。 |
 | `Enter passphrase…`（电脑没有密钥，或私钥加了密） | 这是**本电脑的私钥口令**，不是机器人密码。按站点规定设置；新口令需输入两次。向导只登记公钥，不重复添加，然后另建一次只允许公钥的连接验证免密登录。不会上传私钥或保存机器人密码。 |
-| 预览中的 `Package access` | `SITE`：确认后允许下载缺包。机器人[自动为 Torch 选择官方或南大镜像](ENVIRONMENT_SETUP_zh.md#torch-downloads)，Conda 仍用原有源。`OFFLINE`：只用本地包，不测速、不联网重试。没有第二次补包提问。 |
+| 预览中的 `Package access` | `SITE`：确认后允许下载缺包。新建标准 conda-forge 环境时[为 Python 选择上游或清华](ENVIRONMENT_SETUP_zh.md#conda-downloads)，克隆和自定义源不变；Torch 缺包时[另选官方或南大镜像](ENVIRONMENT_SETUP_zh.md#torch-downloads)。`OFFLINE`：只用本地包，不测速、不联网重试。无需再次确认补包。 |
 | `COLLECTOR DEPLOYMENT SUCCESSFUL` | 环境和 LeRobot 合成数据读写通过，并已确认机器人启用的提交。只读遥操检查单独报告；带 `--shell` 时随后进入机器人终端，接着做[部署后验收](#after-install)。 |
 | `COLLECTOR DEPLOYMENT FAILED` | 先看失败步骤 `Step:` 和原因 `Reason:`，再决定是否重试。若安装中途断连，远端结果尚未确认，先核实。主动在确认处选 `exit` 只显示 `Cancelled`。 |
 

@@ -44,6 +44,13 @@ python3 scripts/setup_collector_env.py --help
 
 部署失败优先按[电脑端向导的恢复流程](NEW_ROBOT_DEPLOYMENT_zh.md#clone-recovery)重试。单独使用本工具时，仅对本工具创建、参数完全相同的失败环境，在原命令后加 `--resume`。有完整创建回执才跳过克隆；若创建失败且目标不存在就重新创建。无法证明完整的旧目录不会修改。本次尝试新产生的非空残留保存在终端显示的 `.collector-incomplete-*/prefix`，不是已启用环境，但会占用磁盘空间。
 
+<a id="conda-downloads"></a>
+## Conda 下载 Python
+
+确认联网后，**新建**环境且仅配置标准公共 conda-forge 时，机器人会实测上游与[清华镜像](https://mirrors.tuna.tsinghua.edu.cn/help/anaconda/)。两边读取同一份公开的 base 环境 Python 包；不能确定其来源时改读 Linux 软件包索引。每边最多读取 256 KiB，传输限时 5 秒。终端的 **Conda download route:** 会显示两边速度。清华快超过 25%，或只有清华可用时选清华；速度接近或都测不出时保留原渠道。
+
+选择只用于本次建环境，不改 Conda 配置，也不会给正在下载的任务中途换源。克隆、离线、自检、预览、自定义源和受限站点策略都不做这项测速。选源后若出现缺包或校验错误，会保留 Conda 的真实报错，不用第二次安装掩盖它。
+
 <a id="torch-downloads"></a>
 ## Torch 自动选源
 

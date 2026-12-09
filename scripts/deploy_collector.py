@@ -647,8 +647,8 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
         if approved["package_access"]:
             print("Package access: " + ("OFFLINE: local Conda packages and wheels only; no download."
                   if approved["package_access"] == "offline" else
-                  "SITE: releases with Torch routing may fetch missing wheels from official or NJU (China) based on robot-side speed; "
-                  "other packages use site configuration. Existing packages are reused."))
+                  "SITE: supported releases compare public conda-forge routes (fresh environments: upstream/Tsinghua) "
+                  "and Torch routes (official/NJU) on the robot. Custom Conda channels and clones keep their site configuration."))
         print(f"After deployment: observe teleop inputs for {args.teleop_seconds or 5}s. No physical operation needed.")
         answer = confirm_target(conn, who, settings_editable=True)
         if answer == "yes":

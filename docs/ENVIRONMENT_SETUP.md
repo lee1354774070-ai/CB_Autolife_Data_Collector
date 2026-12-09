@@ -52,6 +52,13 @@ The script does not install Conda, ROS, SDKs, NVIDIA drivers, factory teleop or
 DAgger dependencies. It does not change system packages, restart services,
 read hardware cameras, publish motion commands or edit shell startup files.
 
+<a id="conda-downloads"></a>
+## Downloading Python with Conda
+
+After approval, a **fresh** environment using only public conda-forge compares upstream and the [Tsinghua mirror](https://mirrors.tuna.tsinghua.edu.cn/help/anaconda/) from the robot. Each HTTPS request reads at most 256 KiB, with a five-second transfer limit. Both request the same public base-Python archive, or the Linux package index if its archive URL is unavailable. The terminal prints both measured rates next to **Conda download route:**. Tsinghua wins if it is more than 25% faster or only it responds. A close race or two unusable samples leaves Conda on its original channel.
+
+The choice applies only to this environment creation; it does not edit Conda configuration or switch a running download. Clones, offline installs, checks, previews, custom channels and restricted channel policies do not run this comparison. A package or integrity failure after selection is reported by Conda, not hidden by a second install.
+
 <a id="torch-downloads"></a>
 ## Automatic Torch downloads
 
