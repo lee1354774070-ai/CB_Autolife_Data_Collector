@@ -587,14 +587,21 @@ def check_teleop(req, program):
     env["PROBE_DDS"] = values.get("COLLECT_CYCLONEDDS_URI") or values.get("CYCLONEDDS_URI") or env.get("COLLECT_CYCLONEDDS_URI", "")
     env["PROBE_RMW"] = values.get("RMW_IMPLEMENTATION", "")
     # Same ROS setup and loopback discovery as the documented Collector shell.
-    setup = git(repo, "show", "HEAD:scripts/source_ros_env.sh")
-    subprocess.run(["bash", "-ec", 'source /dev/stdin >/dev/null; export LD_LIBRARY_PATH="$1/lib:$LD_LIBRARY_PATH"; '
-                    'if [ -n "$PROBE_DDS" ]; then export CYCLONEDDS_URI="$PROBE_DDS"; fi; '
-                    'if [ -n "$PROBE_RMW" ]; then export RMW_IMPLEMENTATION="$PROBE_RMW"; fi; '
-                   'shift; exec "$@"', "collector-teleop-check", py.parent.parent,
-                   py, "-B", "-s", "-P", "-c", program.decode(), "--robot-id", who["robot_id"],
-                    "--domain", domain, "--seconds", str(seconds)],
-                   cwd="/", env=env, input=setup.encode(), check=True, timeout=seconds + 10)
+    revision = git(repo, "rev-parse", "HEAD")
+    setup = git(repo, "show", f"{revision}:scripts/source_ros_env.sh")
+    with tempfile.TemporaryDirectory(prefix="collector-teleop-") as tmp:
+        # Use only the installed commit's Python modules. Adding the working
+        # directory would run unreviewed local overrides during a passive check.
+        library = Path(tmp) / "release.zip"
+        git(repo, "archive", "--format=zip", "-0", f"--output={library}", revision, "--", "*.py")
+        probe = 'import sys; sys.path.insert(0, sys.argv.pop(1)); exec(compile(sys.argv.pop(1), "<teleop-check>", "exec"))'
+        subprocess.run(["bash", "-ec", 'source /dev/stdin >/dev/null; export LD_LIBRARY_PATH="$1/lib:$LD_LIBRARY_PATH"; '
+                        'if [ -n "$PROBE_DDS" ]; then export CYCLONEDDS_URI="$PROBE_DDS"; fi; '
+                        'if [ -n "$PROBE_RMW" ]; then export RMW_IMPLEMENTATION="$PROBE_RMW"; fi; '
+                        'shift; exec "$@"', "collector-teleop-check", py.parent.parent,
+                        py, "-B", "-s", "-P", "-c", probe, str(library), program.decode(), "--robot-id", who["robot_id"],
+                        "--domain", domain, "--seconds", str(seconds)],
+                       cwd="/", env=env, input=setup.encode(), check=True, timeout=seconds + 10)
 
 
 def activate_upgrade(dest, old, release, *roots):

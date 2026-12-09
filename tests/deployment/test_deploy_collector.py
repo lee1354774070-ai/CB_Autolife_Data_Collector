@@ -770,11 +770,15 @@ if action == 'create' and '--recovery-for' in args:
         # A quiet setup helper emulates the vendor ROS shell (no hardware).
         helper = self.dest / 'scripts/source_ros_env.sh'
         helper.write_text('export RMW_IMPLEMENTATION=placeholder\n')
-        command('git', '-C', self.dest, 'add', 'scripts/source_ros_env.sh')
+        package = self.dest/'collector'
+        package.mkdir()
+        (package/'__init__.py').write_text('PROVENANCE = "installed commit"\n')
+        command('git', '-C', self.dest, 'add', 'collector', 'scripts/source_ros_env.sh')
         command('git', '-C', self.dest, '-c', 'user.name=Offline', '-c', 'user.email=test@local.invalid',
                 'commit', '-qm', 'fixture ROS setup')
         helper.write_text('exit 99 # unverified operator change must not run during passive checks\n')
         (self.dest/'sitecustomize.py').write_text('raise SystemExit(99)\n')
+        (package/'__init__.py').write_text('raise SystemExit(98)\n')
         with self.config.open('a') as cfg:
             cfg.write('export VR_INPUT_TOPIC=/custom_buttons\nexport RMW_IMPLEMENTATION=selected_rmw\n')
         phases = []
@@ -785,7 +789,8 @@ if action == 'create' and '--recovery-for' in args:
             self.assertEqual(phase, 'teleop')
             self.assertEqual(stream.read(), wizard.TELEOP_PROBE.read_bytes())
             self.assertEqual(req['teleop_seconds'], 1)
-            check = (b'import os,sys; assert os.environ["VR_INPUT_TOPIC"] == "/custom_buttons"; '
+            check = (b'from collector import PROVENANCE; assert PROVENANCE == "installed commit"; '
+                     b'import os,sys; assert os.environ["VR_INPUT_TOPIC"] == "/custom_buttons"; '
                      b'assert os.environ["RMW_IMPLEMENTATION"] == "selected_rmw"; '
                      b'assert sys.argv[1:] == ["--robot-id","999","--domain","0","--seconds","1"]')
             target.check_teleop(req, check)
@@ -797,6 +802,19 @@ if action == 'create' and '--recovery-for' in args:
         self.assertNotIn('DEPLOYMENT SUCCESSFUL', log.getvalue())
         self.assertFalse((self.home/'.ssh/authorized_keys').exists())
         self.assertEqual(self.good_data.read_bytes(), b'never touch recorded data')
+
+    @unittest.skipUnless(os.getenv('COLLECTOR_TEST_TELEOP_ROS') == '1', 'requires local ROS and collector Python')
+    def test_real_streamed_teleop_probe_can_import_the_installed_release(self):
+        command('git', 'clone', '-q', '--local', wizard.ROOT, self.dest)
+        # Keep the real probe and schema, but use this host's installed DDS backend on loopback.
+        setup = self.dest/'scripts/source_ros_env.sh'
+        setup.write_text('source /opt/ros/jazzy/setup.bash\nexport ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST\nexport ROS_STATIC_PEERS=\n')
+        command('git','-C',self.dest,'add','scripts/source_ros_env.sh')
+        command('git','-C',self.dest,'-c','user.name=Offline','-c','user.email=test@local.invalid',
+                'commit','-qm','loopback ROS fixture')
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(f'ROBOT_ID=999\nROS_DOMAIN_ID=216\nLEROBOT_PY={sys.executable}\n')
+        target.check_teleop(dict(self.req, teleop_seconds=1), wizard.TELEOP_PROBE.read_bytes())
 
     def test_access_only_and_invalid_options_do_not_start_ros_or_ssh(self):
         with patch.object(wizard.Connection,'login',side_effect=AssertionError), redirect_stdout(io.StringIO()):
