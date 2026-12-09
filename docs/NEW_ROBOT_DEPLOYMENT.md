@@ -1,214 +1,138 @@
 # Deploy the Collector from one terminal
 
-[简体中文](NEW_ROBOT_DEPLOYMENT_zh.md) · [Operating the installed Collector](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md)
+[简体中文](NEW_ROBOT_DEPLOYMENT_zh.md) · [Recording](COLLECTOR_USAGE.md) · [All options](PARAMETER_REFERENCE.md)
 
-Use **one terminal on the workstation**. No separate robot login, pre-existing public key or NAS is required. Only the workstation needs access to this repository. Traditional robots use host ROS 2 Jazzy, Git, Conda and the factory SDK. [Fresh factory-container robots](#factory-host) can bootstrap the missing host components. The wizard does not reimage robots or start robot services.
+Start on the **workstation**, not inside a robot container. You need the robot’s current IP, an authorized SSH account and its trusted host fingerprint. No NAS or existing workstation key is required. Use the network that can reach the robot; the workstation alone needs access to the Git repository.
 
 <a id="wizard"></a>
 ## 1. Prepare the workstation
 
-Use Bash on Linux, macOS or WSL Ubuntu. On Ubuntu/WSL, install missing tools:
+Use Bash on Linux, macOS or WSL Ubuntu; check Python 3.9 or newer, Git and OpenSSH. On Ubuntu or WSL, install missing tools with:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y bash python3 git openssh-client
 ```
 
-On a new Windows installation, first run `wsl --install -d Ubuntu` in administrator PowerShell; complete setup, then run the above in Ubuntu. On macOS use `xcode-select --install` if Git is missing. Confirm Python 3.9+, Git and OpenSSH:
+On Windows without WSL, run `wsl --install -d Ubuntu` in administrator PowerShell, then use an Ubuntu terminal. On macOS, use `xcode-select --install` if Git is missing. In the terminal you will use for deployment:
 
 ```bash
 python3 -c 'import sys; assert sys.version_info >= (3, 9); print(sys.version)'
 git --version
 ssh -V
-command -v ssh-keygen
 ```
 
-**First time on this computer:** run the following once. The robot does **not** need GitHub credentials; the workstation sends a bundle.
+First time on this computer:
 
 ```bash
 git clone --branch main https://github.com/lee1354774070-ai/CB_Autolife_Data_Collector.git
 cd CB_Autolife_Data_Collector
 ```
 
-**Already cloned?** Instead, open your existing standalone checkout in this terminal (e.g. `cd ~/Desktop/CB_Autolife_Data_Collector`) and run:
-
-```bash
-git remote -v
-git status --short --branch
-git pull --ff-only
-```
-
-If your workstation checkout has local changes or has diverged, preserve and review them; do not reset it. The wizard excludes uncommitted files. New installs use the workstation's committed HEAD; upgrades transfer the exact source ref and commit shown in the preview. Choose one route:
+Already cloned? Instead enter your existing repository and run `git status --short --branch` and `git pull --ff-only`. Resolve local differences before deploying. The wizard sends the displayed **committed version**, not uncommitted edits.
 
 <a id="new-robot"></a>
-## 2A. New robot: install
+## 2A. Install on a new robot
 
 ```bash
 python3 scripts/deploy_collector.py --shell
 ```
 
-**What to type, in order.** Most technical fields are not prompts on a provisioned robot.
+| Prompt | What to enter |
+|---|---|
+| `Enter your robot's IP address:` | Enter just the current IP. Default account `ubuntu`, port `22`. For another account/port, add `--user` or `--port` to the command. |
+| SSH fingerprint and password | On first contact, compare the SHA256 fingerprint with a trusted record; type `yes` only if it matches. Enter the robot account password here if asked (nothing is echoed). Stop on an unexpected key change. |
+| Robot ID and model | Enter the number on the chassis only if asked. For model, read the physical label: `s2` records `autolife_s2`; `s3` records `autolife_s3`. Do not infer model from ID. |
+| Camera, ROS and Python | Normally leave the detected values. If asked for Conda, enter its robot-side executable path. For a helper Python, use the working factory interpreter or `-` to omit optional helpers. Use `--advanced` for a site-specific override. |
+| `Desired recording directory [/home/ubuntu/collector_data]:` | Enter selects the recommended directory on the robot; `keep` retains the current path. Or type an absolute directory on a verified mounted data disk. `list` shows candidate mounts; `quit` cancels. Check the actual disk and free space. If missing, the chosen directory is created after approval. No existing data is moved. |
+| `Package access` | For online installs, check that downloads are permitted. An offline site needs all required packages in local caches. The fresh online conda-forge install chooses an eligible download route automatically. |
+| `Is this the target robot? (yes/edit/exit) [yes]:` | Check hostname, ID, chassis, release, data path and interpreter. Enter or `yes` approves, `edit` revises the address/settings, `exit` cancels. |
+| Workstation key passphrase | When asked, follow local key policy. This passphrase is not the robot password. Keep the private key on this computer. |
 
 <a id="factory-host"></a>
-**Fresh factory-container image (367 layout):**
+### Fresh image with the factory SDK in Docker
 
-1. Run the command above on the workstation. Enter the current IP, verify the SSH fingerprint, and enter the SSH password only if prompted. The robot needs a normal SSH account, system Python 3.12, curl, local Docker read access, network/package sources and sudo for missing system packages. The factory arm and media containers must already be running with host network/IPC. The wizard never starts them.
-2. If the host needs packages, the first preview names them and shows the Miniforge destination. Check the robot identity; Enter approves **only this host preparation step**. Type the robot account password at the native sudo prompt. Existing usable Conda is reused. No full OS upgrade, password change or driver installation is requested.
-3. At the Collector preview choose the chassis model from its physical label if asked (`s3` for 367); Enter selects `~/collector_data`. The arm container supplies the ROS domain. For ALSHM, the media container supplies the matching CPython 3.12 SDK: verified original wheel if available, otherwise RECORD-verified installed files. Do not enter a container path as the host clone source. Confirm the displayed release, environment and storage.
-4. Check three separate results: software/synthetic Parquet and MP4, live joint state/targets, and fresh decoded head/left/right RGB frames. A successful installation with an input marked `NOT VERIFIED` is **not** a live capture pass. No physical motion or episode is requested. After an interruption rerun the same command. Previously approved host packages remain; foreign or incomplete environments are not overwritten. Only a fresh site uses this bootstrap, never SSH-only access or branch upgrades.
+Use the same command on supported **Ubuntu 24.04 x86_64** robots. The host needs system Python 3.12, curl, authorized sudo and local access to Docker. Have the site verify that the factory arm and media containers are running with shared host network/IPC and that system/package sources are reachable.
 
-| When you see… | What to type and why |
-|---|---|
-| `Enter your robot's IP address:` | Type just the robot's current IP, e.g. `192.168.48.177` (example only), then press Enter. The default SSH login is `ubuntu`, port `22`. For DNS or a different login or port, see the [workstation options](PARAMETER_REFERENCE.md). |
-| OpenSSH authenticity / fingerprint (first contact) | Compare SHA256 with the trusted site record. If it matches, type `yes`. If unknown or changed, stop and verify with the administrator; do not bypass host-key checking. A new IP can trigger this again. |
-| `…'s password:` | Enter the **robot account password here**, press Enter; nothing is echoed. If a key works this is skipped. A disconnect/255 is not necessarily a wrong password: read the SSH message and choose `retry` only after checking. |
-| Chassis ID / model, **only if unknown** | Hostname `autolife-robot-367` supplies ID `367`, not its model. If asked, read the chassis label and type the number or `s2`/`s3`. The wizard writes `ROBOT_TYPE=autolife_s2` for S2 and `ROBOT_TYPE=autolife_s3` for S3. |
-| Camera, ROS domain, recorder Python | Normally type **nothing**. Fresh sites default to camera `auto`; ALSHM/legacy markers are inspected, not a live sample. The saved/factory ROS domain wins; absent evidence the preview says **default 0**. The new recorder environment is named `collector`; codec backend is `auto`, independent of the name. Existing qualified environments are checked, not overwritten. |
-| Conda / clone source / helper Python, **only if unresolved** | The wizard checks standard Conda locations and imports in candidate interpreters (including `robot_env_v3`). For ALSHM, a new environment needs a Python 3.12 Conda prefix with the actual vendor camera SDK; supply a known prefix/name or `q`, not a guessed path. For helper, enter a Python executable or `-` for keyboard/direct cameras only. A missing Conda prompt accepts the absolute **conda executable**, `shell` to inspect here, or `q` to stop. No vendor environment is written. |
-| `Current recording directory` / `Recommended recording directory` | Read the configured path (or the previous launcher's default); `(not configured)` means neither was found. This is not proof that a saved mount is available. The recommendation is on the **robot**, normally `/home/ubuntu/collector_data`. |
-| `Desired recording directory [/home/ubuntu/collector_data]:` (install **and** upgrade) | **Enter** accepts the recommended local directory, even if the old path is different. **`keep`** retains the displayed current path, e.g. to resume an existing dataset. Or type a robot absolute path such as `/mnt/data/recordings` on a mounted data disk. `list` shows writable mounts; enter a number only after verifying its purpose. `quit` cancels. Invalid selections return to this question; no shell or file editing is required. |
-| Final plan | Verify host/ID, revision, model/domain, interpreter, camera source and actual storage. At `Is this the target robot? (yes/edit/exit) [yes]:`, **Enter or `yes` approves**. `edit` → `target` reconnects; `edit` → `settings` revises this plan. `exit` cancels the Collector installation, not any previously approved host preparation. Explicit `--robot-id`, `--user` and `--port` still apply after editing. |
-| `Enter passphrase…` (missing or encrypted workstation key) | This is for the **local private key**, not the robot password. Follow workstation policy; new passphrases are entered twice. The wizard sends only the public half, avoids duplicates, then proves a fresh key-only login. No private key or robot password is uploaded/stored by the wizard. |
-| `Package access` in the final plan | `SITE`: approve missing packages. A fresh public conda-forge environment [selects upstream or Tsinghua for Python](ENVIRONMENT_SETUP.md#conda-downloads); clones and custom channels are unchanged. Missing Torch wheels [use official or NJU](ENVIRONMENT_SETUP.md#torch-downloads). `OFFLINE`: no speed tests, downloads or online retry. No second prompt. |
-| `COLLECTOR DEPLOYMENT SUCCESSFUL` | The installed commit was verified on the robot after the environment and synthetic LeRobot checks. A passive teleop check is reported separately; with `--shell` the wizard then opens the robot shell. Continue at [acceptance](#after-install). |
-| `COLLECTOR DEPLOYMENT FAILED` | Read `Step:` and `Reason:` before retrying. A lost connection during installation leaves the remote outcome unconfirmed: inspect before retrying. `Cancelled` means you chose `exit` at confirmation. |
+If offered host preparation, review the robot identity, proposed ROS packages and Conda location before confirming. Enter the robot sudo password if requested. A second preview covers the Collector software, chassis and data path; verify it separately. Enter the host shell after completion, not the container.
 
-**Robot 367 example (local storage):** with login `ubuntu`, the preview should show `Data: /home/ubuntu/collector_data`, not `/home/ubuntu/autolife_config_v3`. On 367 the latter was shown as `/dev/nvme0n1p4`, `ext4`: writable does not mean it is for datasets. You need not create a `nas` directory. If the final plan points at that configuration directory, **type `exit`**, then on the workstation run:
+<a id="clone-recovery"></a>
+### Resume an interrupted install
+
+Wait for the previous installer to exit. In the **same workstation checkout**, update and rerun. Check the proposed target and environment; do not delete a partial environment or install packages into a factory environment to retry.
 
 ```bash
 git pull --ff-only
 python3 scripts/deploy_collector.py --shell
 ```
 
-After final approval, missing directories are created under the verified writable parent **before** checking/installing the environment; existing files are left in place. A later installation failure can leave the approved empty directories for the next attempt; it does not activate an unverified release. Inspect disk use periodically, since local recordings may share space with the OS.
-
-<a id="clone-recovery"></a>
-**Recovery after a failed first install (including 367).** Run the two commands above from the same workstation terminal. For a failed legacy clone the wizard reuses the original name if only its receipt remains. If a partial directory is still there, it preserves it in place and shows a free name such as `collector_retry` in the plan. Use the interpreter shown in the final receipt. New installs record when Conda actually completed: a later pip failure can resume without recloning. A Python executable on its own is not proof. If the channel is unreachable, restore access or ask the administrator to supply the exact cached packages, then rerun. No second terminal and no manual deletion are required. At an offline site, supply the matching Conda packages and Python wheels locally; an incomplete cache is reported once.
-
-**367 stopped at `collector_retry/bin/python -m pip check`.** After updating the workstation checkout, rerun the same wizard and enter the robot's current address. With the matching install receipt the preview shows `Environment: resume .../envs/collector_retry/bin/python`. It fixes the inherited TorchAudio build and Streamlit's PyArrow exclusion **inside that clone only**; do not run pip in `robot_env_v3`. If the preview unexpectedly says `create` instead of `resume`, type `exit` and inspect the receipt.
-
 <a id="existing-robot"></a>
-## 2B. Existing robot: upgrade
+## 2B. Upgrade an existing Collector
 
-First let the operator finish the recording, background save and controller session normally. From the **workstation checkout**:
+Let the operator finish, save and exit. From the workstation checkout on the intended release:
 
 ```bash
+git pull --ff-only
+git fetch origin
 python3 scripts/deploy_collector.py --mode upgrade --shell
 ```
 
-1. Enter the robot IP. Without `--mode`, the existing-robot menu offers `connect/keep/main/other/exit`. Enter is SSH only; choosing a branch also selects upgrade, with no second branch question.
-2. With explicit `--mode upgrade`, the prompt is `(keep/main/other/exit) [keep]`. Choose which **robot branch** to update:
+Without `--mode`, the existing-robot menu is `connect/keep/main/other/exit`: Enter selects SSH access only. Explicit upgrade shows `(keep/main/other/exit) [keep]`:
 
-| Input | Result |
-|---|---|
-| Enter or `keep` | Stay on the current branch and fast-forward it. If already detached, stay detached and use the workstation's committed HEAD as the source. |
-| `main` | Switch to `main` and update it. After verification the **previous robot-local branch name is deleted**. |
-| `other` | Choose a number or name from the displayed branch list. Entries show the robot and workstation locations. Workstation sources missing the Collector deployment files are listed separately as unavailable. A new destination can be created. Switching away from `main` removes its robot-local name too. |
-| `exit` | Cancel without applying a release. |
-
-3. The source is the same-named **workstation local branch**, or its cached `origin` branch if there is no local one. To refresh remote branches first, run `git fetch origin` **on the workstation**; this does not advance existing local branches. If a field-only branch has no matching source, the wizard asks for an explicit source name. Enter goes back; no substitution or force update happens. The robot does not need GitHub access.
-4. Check `Workstation source`, `Robot branch`, and the **selected recording directory and its underlying filesystem** before answering `yes`. The plan shows `old -> new` if the recording location changes. For example, on 343 choose `main` to see `collector/s3-camera-640 -> main`; use `keep` in the branch menu to update the field branch instead. Only the destination must fast-forward. A divergent destination, a destination checked out in another worktree, local robot changes, an active recording, or a target changed after confirmation blocks activation.
-
-On a switch, the preview names the local branch to be removed. After the new branch and commit are verified, only that old robot-local name is removed; other robot branches, workstation branches and GitHub branches are untouched. The old commit remains accessible via the printed `refs/collector/rollback/<old-sha>`, not as a branch. If the previous branch has moved or is now in use, cleanup stops without deleting it; inspect the reported checkout before retrying.
-
-**Example: 352 previously used `/home/ubuntu/nas`.** If the robot no longer uses a NAS, press Enter at the directory prompt. Check that the plan shows `/home/ubuntu/nas -> /home/ubuntu/collector_data` and enough free space, then confirm. Only after approval can a missing directory be created; the site default is updated on activation. Nothing moves or deletes old recordings. To resume an old dataset on the NAS, restore the real mount and choose `keep` instead. A NAS-looking path backed by the system/home disk or a factory configuration path is rejected, not silently replaced. In an SSH shell, reload the saved defaults before recording: `source "$HOME/.config/autolife_collector/site.env"`.
+- `keep` updates the current branch. `main` switches to main. `other` lists available branches; enter the displayed number or name. `exit` cancels.
+- Check the source branch/SHA and destination before approving. The destination must fast-forward. If no matching workstation branch exists, select an explicit source. A successful switch removes the old **robot-local branch name**, not the GitHub branch; its commit can be inspected as `refs/collector/rollback/<old-sha>`.
+- To resume existing data in its current location, answer `keep` to the **separate storage question**. A dirty or divergent checkout, or an active recording, must be resolved before retrying.
 
 <a id="gpu-repair"></a>
-### Automatic GPU repair (SHM / ALSHM)
+### Require GPU JPEG decoding
 
-1. Normally there is nothing to fill in: the wizard detects the GPU/driver and tests a known JPEG in the recorder's actual Python. A working CUDA build is kept even if newer than the installer's pins. An explicit site CPU decoder is respected. To require nvJPEG, including on an old CPU-configured site, run:
+```bash
+python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell
+```
 
-   ```bash
-   python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell
-   ```
-
-2. Review the GPU, driver, original interpreter, new prefix, download policy and free disk space. A repair clones a verified Python 3.12 environment into `collector_nvjpeg` (or a numbered free name). Without a suitable clone it can create a fresh environment **only when the camera transport does not require the vendor SDK**. The supported wheels are torch 2.7.1 and torchvision 0.22.1 for CUDA 12.6; allow at least 16 GiB on the Conda disk. This approval covers missing package downloads on online sites; offline sites never download.
-3. The wizard checks the new environment, real CUDA JPEG output, ROS imports, required SDK and a synthetic LeRobot write/read **before** activating it. GPU repair only changes `LEROBOT_PY` and `JPEG_DECODER`; the independent storage selection can update `OUTPUT_BASE_DIR`. Other site entries and existing environments are preserved. Explicit shell overrides still win: re-source `"$HOME/.config/autolife_collector/site.env"` in an already-open robot shell.
-4. On failure read `Reason:`. A hidden GPU, insufficient driver, incomplete offline cache or failed validation is not a CPU success. No driver, CUDA Toolkit or hardware service is modified. Rerun the same command after resolving the cause. If the selected branch predates private GPU repair, choose `main` or another branch containing it. Only a matching installer-owned repair may resume. ROS image input is already decoded. A synthetic check does not verify live camera rate.
+Use this on a compatible NVIDIA robot if CPU fallback is unacceptable. Confirm the proposed environment and check the decoder result. `--backend cpu` selects a CPU environment instead. Video encoding is a separate recording option (`VIDEO_ACCELERATOR`). See [environment and download options](ENVIRONMENT_SETUP.md).
 
 <a id="existing-access"></a>
-## 2C. New workstation or new network: access only
-
-Connect your workstation to a network that can reach the robot (Wi-Fi/VPN as appropriate). After step 1:
+## 2C. New workstation or changed IP: connect without upgrading
 
 ```bash
 python3 scripts/deploy_collector.py --mode connect --shell
 ```
 
-Enter the robot's **current** address, verify the fingerprint and identity, then press Enter or type `yes` at the target question. `edit` reopens address entry; `exit` cancels. This route can run during collection: it only verifies identity and SSH key access, not code, ROS, Conda, mounts or recording. The optional shell is yours; do not start another job. No need to pre-create or identify a public key. When an administrator requires pre-registration instead of password login, the following runs offline on the workstation; send only the public line/fingerprint, never the private key:
-
-```bash
-python3 scripts/deploy_collector.py --prepare-key
-```
-
-**Other options on the workstation:**
-
-```bash
-python3 scripts/deploy_collector.py --help
-python3 scripts/deploy_collector.py --dry-run
-python3 scripts/deploy_collector.py --advanced --shell
-```
-
-Use `--advanced` only for technical overrides (camera transport, model, ROS domain, environment name, backend or clone/helper). The directory question does not require it. `--identity` selects a different local private key. See the [complete option list](PARAMETER_REFERENCE.md). The wizard, installer and teleop report use English prompts.
+Enter the **current** robot IP. Each workstation uses its own key; the wizard reuses it or offers to create one, and adds the public half. Existing workstations keep access. If only the IP changed and your key is already authorized, SSH to the new IP directly; check the fingerprint. Use `--prepare-key` to display a public key for administrator registration, or `--identity` to select another private key.
 
 <a id="after-install"></a>
-## 3. Verify the deployment, then the live robot
+## 3. Check the result
 
-The wizard validates code and environment **before activating the revision**. It does not start cameras or send commands. After activation it automatically observes the teleop topics for 5 seconds. The camera and recording checks below are separate and should be done on an idle robot. With `--shell` continue in the same terminal; otherwise run the access-only command above with `--shell`. Start by confirming which host and revision the shell belongs to:
+`COLLECTOR DEPLOYMENT SUCCESSFUL` confirms the software and synthetic LeRobot data round trip. For `COLLECTOR DEPLOYMENT FAILED` follow the reported `Step` and `Reason`. `--shell` leaves you in the robot shell after success; type `exit` to return. Treat live input results separately: `NOT VERIFIED` means the required input was not confirmed.
 
-```bash
-hostname
-git -C "$HOME/CB_Autolife_Data_Collector" branch --show-current
-git -C "$HOME/CB_Autolife_Data_Collector" rev-parse HEAD
-```
+<a id="live-input"></a>
+### Observe live inputs
 
-**Repeat just the teleop input check (workstation terminal; no reinstall):**
+From the **workstation** you can repeat the passive check independently. No physical operation is needed just to run it. To check factory button delivery, have the operator connect the headset; silence is not proof that buttons work.
 
 ```bash
 python3 scripts/deploy_collector.py --check-teleop --teleop-seconds 10
 ```
 
-Enter the robot address and verify its ID. `state` covers the baseline arms and grippers; `targets` comes from the same status packet. Reported ranges exclude grippers because their action fields are measurements. `factory_buttons` is the factory input; `v4_buttons` is the optional unscoped V4 stream. `OBSERVED` means recent, repeated, parseable packets, not ownership or physical movement. Silence, malformed messages, single samples and stale streams are reported separately. `NOT VERIFIED` is not an installation failure. Repeat during normal operator use to compare target changes. No control messages, recording, or automatic switch to VR/DAgger.
-
-<a id="live-input"></a>
-
-### Robot: load site settings and check real inputs
-
-In a fresh Bash shell load ROS, then site settings, so a hostname fallback cannot overwrite the chosen ID. Source a site-specific ROS overlay between these steps if it is outside the default location. DDS normally uses loopback on the robot. Only use a custom DDS configuration if required by the site; the probe and recorder must see the same domain/interface. SSH over a new network does not require exposing ROS to the internet.
+In a **robot shell**, load the site and verify writable space and a real joint packet before recording:
 
 ```bash
 cd "$HOME/CB_Autolife_Data_Collector"
 source scripts/source_ros_env.sh
 source "$HOME/.config/autolife_collector/site.env"
-: "${ROBOT_ID:?set ROBOT_ID}" "${ROS_DOMAIN_ID:?set ROS_DOMAIN_ID}" "${ROBOT_TYPE:?set ROBOT_TYPE}"
-: "${LEROBOT_PY:?set LEROBOT_PY}" "${OUTPUT_BASE_DIR:?set OUTPUT_BASE_DIR}"
-test -x "$LEROBOT_PY"
-test -d "$OUTPUT_BASE_DIR" && test -w "$OUTPUT_BASE_DIR"
+hostname
 findmnt -T "$OUTPUT_BASE_DIR" -o TARGET,SOURCE,FSTYPE
 df -h "$OUTPUT_BASE_DIR" /dev/shm
-export CYCLONEDDS_URI="${COLLECT_CYCLONEDDS_URI:-$CYCLONEDDS_URI}"
+test -x "$LEROBOT_PY" && test -w "$OUTPUT_BASE_DIR"
+export CYCLONEDDS_URI="${COLLECT_CYCLONEDDS_URI:-${CYCLONEDDS_URI:-}}"
 topic="/topic_arm_whole_body_and_gripper_current_joints_status_${ROS_DOMAIN_ID}_${ROBOT_ID}"
-ros2 topic info "$topic"
 timeout 10s ros2 topic echo "$topic" --once
 ```
 
-**Pass:** the mount source matches the site record, is writable and has headroom; ROS not only lists a topic but returns a real packet with both arms, grippers and expected targets before timeout. Use vendor-provided service names for read-only status checks; do not automatically restart services. Check which camera interface is installed:
-
-```bash
-if [ -e /dev/shm/alshm_camera_rgbd_head_rgbd ]; then
-  printf '%s\n' 'SDK 3.x ALSHM detected'
-  "$LEROBOT_PY" -c 'from autolife_robot_sdk.shm.catalog import open_camera_channel, robot_camera_channels'
-else
-  ls /dev/shm/camera_metadata_struct_{rgbd_head_color,hand_left_jpeg,hand_right_jpeg}
-fi
-```
-
-For the three factory modes you can leave `IMAGE_SOURCE` unset: the launcher selects `alshm` when it detects the SDK 3.x head stream and otherwise selects `shm`. Check even on nominally identical models. Do not copy a legacy `IMAGE_SOURCE=shm` setting to an ALSHM robot. File existence is not frame delivery; decode, timestamps, and persistence are tested next. Force/tactile additionally need importable HangKai/Agile readers and fresh measurements on both sides. Leave uninstalled sensors disabled.
-
 <a id="stationary"></a>
+## 4. Stationary capture, save and resume
 
-## 4. Accept: stationary capture, save, resume and full video decode
-
-Use an idle, stationary robot in an approved test window; no parallel collection or control job. A site with `~/.config/autolife_collector/camera_session.json` may switch/restore factory vision settings on start/exit; coordinate this first. This test uses keyboard recording only, with no model or controller. Keep it in a new non-training directory on the verified volume.
+Use an idle robot in a maintenance window. If camera-session switching is configured, it may interrupt the factory view. Keep the robot stationary; use a new non-training directory on the verified disk. In the **same robot shell**:
 
 ```bash
 unset VR_CONTROL SUBTASKS_JSON ACTION_MODE
@@ -227,15 +151,13 @@ run_check() (
 run_check
 ```
 
-Check the printed robot/domain, output path and all three cameras: `rgbd_head_color, hand_left, hand_right`. **Enter to start, stay still for 5–10 seconds, S to save; wait for durable success, then Q and wait for the shell to return.** Run `run_check` again in the same shell and repeat. The second episode must append. An invalid trial, missing camera or timeout is a failed check: keep logs and debug, do not lower `MIN_CAMERAS` or relax synchronization to pass.
-
-**After the first Q returns, paste this in the same robot shell to start the second recording and repeat Enter, S, Q:**
+Wait until all three RGB streams are listed (`rgbd_head_color`, `hand_left`, `hand_right`). Press **Enter** to start, wait 5–10 seconds, press **S** to save, wait for the saved receipt, then **Q** to exit. After the prompt returns, run the same function again and repeat Enter, S, Q:
 
 ```bash
 run_check
 ```
 
-**Robot shell, after the second Q has returned:** this check is for the fresh two-episode, 16D, three-RGB acceptance dataset only. It reads the actual Parquet rows and decodes every RGB video, not just file sizes or container frame-count headers. Each camera must match the total saved rows.
+Verify **two** episodes, indices `0` and `1`, contiguous frame numbers and as many decoded frames per camera as saved rows. Run this in the same shell; it applies only to the fresh 16-dimensional, three-RGB test above:
 
 ```bash
 DS="$CHECK_DIR/rgb_check/dataset"
@@ -287,24 +209,6 @@ print("PASS", {ep: len(rows) for ep, rows in indices.items()})
 PY
 ```
 
-Visually inspect the PNGs under `first_frame/{head_frame,left_frame,right_frame}` and the short videos for correct view, color and handedness. Check the sync report for invalidation. Record hostname, commit, interpreter, camera source, FPS, both row counts and sync results. A short stationary test does not qualify dynamic teleop, sustained full-load recording or DAgger motion. Before using optional depth/EEF/force/tactile, record into a new directory with the intended combination and inspect its fields, offsets and videos; repeat at production duration/load.
+Inspect the head/left/right PNGs in `$DS/first_frame` for correct views and color, and confirm `robot_type` in `$DS/meta/info.json` matches the chassis. For depth, EEF, force or tactile, repeat in a **new directory** using the intended feature combination. For invalid episodes keep the session logs and `sync_log.jsonl`; check missing/stale streams before changing a timing threshold.
 
-**Additional acceptance by intended mode** (use separate non-training directories):
-
-| Mode | Exercise and pass condition |
-|---|---|
-| Factory VR | With no joint motion, check headset input, countdown, start, save and discard. The saved count increases once for save and not for discard. |
-| Subtask | Run a stationary two-stage plan and mark twice with short B; inspect the sidecar for one overall task and ordered segments. Also test an early save with an unmarked tail. |
-| DAgger | Separately run `python3 -m dagger.host --check`; simulated recording does not validate physical handoff. [Runbook](DAGGER_GATEWAY.md). |
-
-## 5. Troubleshooting, network changes and updates
-
-| Symptom | Next check |
-|---|---|
-| SSH works but no joint packets | Verify physical ID, domain, local DDS and live factory arm publication. Changing the workstation IP does not imply a new ROS domain. |
-| Missing camera, slow initialization, invalid trial | Read `$CHECK_DIR/rgb_check/logs/N.record_lerobot_official.log` and `dataset/sync_log.jsonl`; distinguish absent frames, decode errors and excessive skew. Qualify optional accelerators separately. |
-| Disk full, writer failure, unknown receipt | Stop starting trials. Preserve logs, staging and journal. Check the actual mount/free space; do not remove locks, retry save blindly or restart services. |
-| Headset or publisher unreachable | Check headset HTTPS and publisher SSH/TLS endpoints separately. |
-| Updating an existing robot | Wait for Q/finalization, record the old SHA, check for writers and local changes. Run the workstation wizard in `--mode upgrade`. Stop on divergence; do not hard-reset, hot-swap or mirror-delete a data volume. |
-
-Next: [Operation and all four modes](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md).
+[Next: record a task](COLLECTOR_USAGE.md) · [Inspect or export a dataset](INSTRUCTION.md)

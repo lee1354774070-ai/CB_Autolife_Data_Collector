@@ -2,7 +2,7 @@
 
 [English](DAGGER_GATEWAY.md) · [使用教程](COLLECTOR_USAGE_zh.md)
 
-网关只接收关节目标，不认识模型、检查点或推理设备。常驻的是仲裁器和唯一受保护的硬件写入器，录制会话可以独立开始和退出。**直接向机器人电机话题写入的旧程序无法被网关屏蔽**，必须先把它改接网关。键盘、单人、子任务三种原厂模式无需启动此组件。
+仅在 `COLLECTOR_MODE=dagger` 时使用本页。实机使用前，**先将所有外部指令发布者接入此网关**；直接写电机话题的程序无法在接管时被屏蔽。`keyboard`、`vr` 和 `subtask` 请使用原厂遥操作。
 
 ## 机器人：启动常驻入口
 
@@ -62,4 +62,4 @@ finally:
 
 ## 训练数据怎样读
 
-每个通过同步检查的相机锚点都有观察值；关节动作来自控制器的实际发布回执，而非实测关节冒充动作。无有效动作时数值占位为 0，对应 `dagger.action_valid_mask=0`。来源 `dagger.control_source` 为 0 外部、1 人工、2 保持；`dagger.is_intervention` 从首次握持锁存到会话结束，`intervention_id` 区分握持段。按维度用 `dagger.action_train_mask` 选择本轮有来源证明的专家动作；保持、外部旧命令和独立 EEF 维度不当作专家动作。整帧 `dagger.train_mask` 需身体与夹爪均满足条件。使用新数据集目录首次录制，以后在同一目录续录。存储事务和相机质量阈值不变。
+每个通过同步检查的相机锚点都有观察值；关节动作来自控制器的实际发布回执，而非实测关节冒充动作。无有效动作时数值占位为 0，对应 `dagger.action_valid_mask=0`。来源 `dagger.control_source` 为 0 外部、1 人工、2 保持；`dagger.is_intervention` 从首次握持锁存到会话结束，`intervention_id` 区分握持段。按维度用 `dagger.action_train_mask` 选择本轮有来源证明的专家动作；保持、外部旧命令和独立 EEF 维度不当作专家动作。整帧 `dagger.train_mask` 需身体与夹爪均满足条件。使用新数据集目录首次录制，以后在同一目录续录。

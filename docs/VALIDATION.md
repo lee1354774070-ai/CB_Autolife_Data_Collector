@@ -1,6 +1,8 @@
-# Local validation and evidence boundaries
+# Run offline checks / 运行离线检查
 
-Run from the repository root on a workstation with ROS 2 Jazzy, LeRobot and the codec dependencies. Use a dedicated **loopback-only** domain with no motor controllers. These commands do not contact a robot or model server.
+Run from the repository root on a **workstation**, with ROS 2 Jazzy, a LeRobot recording environment, and Node.js. Use an isolated loopback-only ROS domain with no robot controllers. Set `LEROBOT_PY` to your recording interpreter if the example default is unsuitable.
+
+在**电脑**上的仓库根目录执行。需要 ROS 2 Jazzy、LeRobot 采集环境和 Node.js。使用没有机器人控制器的本机回环 ROS 域；示例默认路径不适用时，先把 `LEROBOT_PY` 设为实际的采集解释器。
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -14,20 +16,23 @@ node --test tests/teleoperation/test_feedback.js
 bash -n start_lerobot_official_collect.sh
 ```
 
-- `tests/control/`: two authenticated clients, robot/session identity, stale tickets, local Grip, handback after durable save, abnormal exit and actual ROS packet contracts using synthetic robot 999. No motion.
-- `tests/recorder/`, `tests/teleoperation/`: four-mode dispatch, controls, lifecycle, telemetry and timing.
-- `tests/sensors/`, `tests/storage/`: schema and time alignment, image corruption, masks, EEF, actual LeRobot and Parquet writes, video readback, save faults and recovery.
-- `tests/deployment/`: disposable hosts/environments and repositories. An optional native/GPU test skipped on an unconfigured workstation is not a hardware pass.
+**Optional checks / 可选检查**
 
-To include cached Conda installation, CUDA JPEG and the synthetic teleop ROS discovery fixtures in the first command, export `COLLECTOR_TEST_CONDA=/absolute/path/to/conda`, `COLLECTOR_TEST_NVJPEG=1` and `COLLECTOR_TEST_TELEOP_ROS=1` before running it. Use a workstation with those prerequisites.
+| Set before the commands / 执行前设置 | Requirement / 条件 |
+|---|---|
+| `COLLECTOR_TEST_CONDA=/absolute/path/to/conda` | A usable Conda installation and its local package cache / 可用的 Conda 和本地包缓存。 |
+| `COLLECTOR_TEST_NVJPEG=1` | A compatible NVIDIA device and CUDA-enabled recording environment / 兼容的 NVIDIA 设备及 CUDA 采集环境。 |
+| `COLLECTOR_TEST_TELEOP_ROS=1` | Working ROS discovery in the isolated local domain / 本机隔离域可正常发现 ROS 节点。 |
 
-The reviewed V4 snapshot also has an independent offline suite. From the same loopback-only shell:
+To also check the V4 teleoperation package, run in the same isolated shell. Native controller and IK checks need Pinocchio and Placo.
+
+如需同时检查 V4 遥操作包，在同一隔离终端执行；原生控制器及 IK 项需要 Pinocchio 和 Placo。
+
 ```bash
 PYTHONPATH="$PWD/vendor/openarmx_teleop_vr_306_v4:$PYTHONPATH" \
   "$PY" -B -m pytest -p no:cacheprovider -q -rs vendor/openarmx_teleop_vr_306_v4/test
 ```
-Tests that import the native controller or solver require Pinocchio and Placo in that interpreter. Read the skip reasons; an IK skip is not evidence for the physical controller. Snapshot tests are not copied into the resident runtime.
 
-Separate onsite acceptance: [deployment and stationary tests](NEW_ROBOT_DEPLOYMENT.md#stationary) and [gateway commissioning](DAGGER_GATEWAY.md). Physical handoff latency, VR haptics, calibration, motor response and sustained site load require on-site measurement.
+Read any skip reasons separately. For **on-robot** acceptance, use the [stationary recording guide](NEW_ROBOT_DEPLOYMENT.md#stationary) and [DAgger gateway guide](DAGGER_GATEWAY.md).
 
-中文：以上是回环网络、模拟关节/手柄和临时数据集验证，不会启动电机或访问机器人。V4 快照的独立测试用上面的 pytest 命令；缺少 Pinocchio 或 Placo 时，对应项会跳过，不算通过。真实运动、头显反馈和持续负载须在现场另行验收。
+跳过的测试不计为通过。**真机**验收请按[静止实录](NEW_ROBOT_DEPLOYMENT_zh.md#stationary)和 [DAgger 网关](DAGGER_GATEWAY_zh.md)的步骤进行。

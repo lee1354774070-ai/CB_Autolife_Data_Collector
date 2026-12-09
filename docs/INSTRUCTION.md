@@ -1,141 +1,77 @@
-# Collector Design
+# Inspect and export a recorded dataset
 
-See [README](../README.md) for usage and parameters, [中文](INSTRUCTION_zh.md) for the Chinese design.
+[简体中文](INSTRUCTION_zh.md) · [Recording guide](COLLECTOR_USAGE.md) · [Parameter reference](PARAMETER_REFERENCE.md)
 
-## Ownership and Modules
+Run the following in the **robot shell**, after saving and cleanly exiting the recorder. The examples use the dataset name `hotel_water`; replace it with the directory name you supplied at startup, not the task text.
 
-- Launcher/config modules validate modes, environment, session ownership and correlated commands.
-- `recording_paths.py` checks destinations at deployment and recorder startup. The local default is `$HOME/collector_data`; a writable mount is not proof that it is intended for data. Factory configuration roots, their descendants and mount aliases are rejected before opening a writer. This is not a per-frame check.
-- record_lerobot_official.py owns ROS sampling, FIFO alignment, episode state and publication coordination.
-- [Feature schemas](../collector/schema/) define joint order, physical mappings, pose units, interpolation and schema checks.
-- [Sensors](../collector/sensors/) handle consistent SHM snapshots, JPEG decoding, hand sensors and timestamp alignment.
-- camera_session.py optionally manages explicitly configured camera sessions; it may restart vision on transition.
-- collector/storage/image_writer.py is the bounded asynchronous PNG/TIFF writer shared by all four modes.
-- collector/storage/episode_storage.py owns disk budgets, asynchronous diagnostic logs, publication journals and rollback.
-- background_saves.py owns the durable bounded outbox and single low-priority encoder process.
-- collector/storage/first_frames.py stages original RGB frame zero; tools/data/extract_first_frames.py backfills from v3 video offsets.
-- collector/storage/video_encoding.py shares startup hardware probes, full readback and writer-local adaptation across save modes.
-- The [headset controller](../vr_collector_control.py) handles button/acknowledgement flow; [feedback and reset](../collector/teleoperation/) and [subtask boundaries](../subtask_annotations.py) are separate.
-- `collector_pc_speech.py` exposes read-only NDJSON events. The management backend attaches to an existing session; [the workstation launcher](COLLECTOR_USAGE.md#workstation) follows only the session it starts, over a separate channel of the same SSH connection. Neither starts an HTTP server or renders workstation audio on the robot.
-- dagger/session.py records an episode; dagger/gateway arbitrates named external targets and local Grip. dagger/labels.py maps controller output epochs to training masks.
-- tools/data/convert_dataset.py projects state/action independently into a new dataset.
-- scripts/setup_collector_env.py installs/checks an isolated environment without controlling hardware.
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+source scripts/source_ros_env.sh
+source "$HOME/.config/autolife_collector/site.env"
+SESSION="$OUTPUT_BASE_DIR/hotel_water"
+DS="$SESSION/dataset"
+test -f "$DS/meta/info.json"
+```
 
-Keep tests, inspected teleop snapshots, patches and SOURCE.json hashes. They are dependencies or provenance,
-not temporary artifacts. Historical process reports live in Git history, not the operational guide.
+## 1. Check what was saved
 
-## Startup and Data Contract
+```bash
+"$LEROBOT_PY" collector_control.py summary --dataset-root "$DS"
+"$LEROBOT_PY" collector_control.py sync-report --sync-log "$DS/sync_log.jsonl"
+ls -lh "$SESSION/logs"
+```
 
-Keyboard, VR and subtask use factory teleoperation; DAgger uses a reviewed incremental-control copy.
-Wait for complete state before JPEG initialization and camera warmup. Enabling camera_session.json may
-change reviewed vision configuration and restart vision; unconfigured robots retain existing behavior.
-The environment installer does not restart services or enable motors.
-Session, dataset, motion and request locks have distinct responsibilities.
+| Look in | Use |
+|---|---|
+| `dataset/meta/info.json` | Robot type, FPS, saved episode/frame counts and feature names and shapes. |
+| `dataset/data/` and `dataset/videos/` | Per-frame Parquet and camera video files. Read them via the dataset metadata; do not infer episodes from filenames or concatenate MP4s. |
+| `dataset/first_frame/` | Head, left-hand and right-hand PNG previews for each episode. |
+| `dataset/annotations/` | Optional subtask, DAgger or JPEG-repair annotations, when recorded. |
+| `dataset/sync_log.jsonl` and session `logs/` | Synchronization, invalidation and save diagnostics. Look at the log number printed at startup. |
 
-Joint order is left arm 7, right arm 7, two grippers, optional head 3, then upper waist 2 OR full waist/legs 4.
-Base is 16 dimensions, head plus upper waist 21, full configuration 23. Waist modes are mutually exclusive.
-Regular status_target reads body targets from telemetry and measured grippers. DAgger requires joint
-command publications plus provenance; it cannot substitute measured state for missing commands.
+```bash
+"$LEROBOT_PY" - "$DS" <<'PY'
+import json, sys
+from pathlib import Path
+info = json.loads((Path(sys.argv[1]) / "meta/info.json").read_text())
+for key in ("robot_type", "fps", "total_episodes", "total_frames"):
+    print(key, info[key])
+for key, value in info["features"].items():
+    print(key, value["shape"])
+PY
+```
 
-WITH_EEF_STATE/ACTION each append left XYZ+XYZW and right XYZ+XYZW (14 values, no grippers).
-Units are robot-frame metres and unit quaternions. State uses linear XYZ interpolation and shortest-arc
-SLERP; action holds a causal target. Missing data is rejected, never zero-filled or inferred with FK.
-EEF action expert masks stay zero: joint provenance does not establish independent EEF provenance.
-Resume validates FPS, cameras, joint/EEF layout, depth, subtasks and DAgger fields; width equality is insufficient.
+To append: start the same directory again with the same chassis, feature selection and FPS. `TASK_TEXT` may change between sessions; `task_index` distinguishes tasks. For a different schema, start a new directory. For an invalid episode, discard it before starting again. If saving times out or free space runs out, inspect the summary, original logs and `df -h "$DS"` before retrying; do not delete staging or locks.
 
-## Image and Time Path
+## 2. Extract first RGB frames
 
-The factory vision service publishes shared memory; Collector only reads it. There are two paths.
+Run **one** of the following. Without `--episodes`, scan all saved episodes; with it, pass zero-based indices separated by spaces. Existing PNGs are kept.
 
-**Legacy SHM / SHM2 (`--image-source shm`):** hands use JPEG only, with no direct-BGR fallback.
-ShmCameraReader reuses read-only descriptors, checks current file sizes and reopens replaced producers.
-It uses pread, not mmap, so producer truncation cannot cause a mapping SIGBUS. Legacy metadata and SHM2 are supported.
-It reads the published active slot, not an SDK sequential history. Metadata is checked around copying.
-Each poll copies streams before decoding; unchanged timestamps do not re-enter FIFOs.
-This does not prove that every frame generated by a camera was observed.
+```bash
+"$LEROBOT_PY" -m tools.data.extract_first_frames "$DS"
+```
 
-**S3 ALSHM (`--image-source alshm`):** nonblocking sequential SDK reads; RGB and depth share a publication.
-Wrists normally use JPEG. A missed wrist frame may be recovered from the same producer's decoded ring
-only when the source and capture IDs, dimensions and publication order identify the original exposure.
-Matching uses host publication time, not exposure time; an invalid epoch is rejected. A full Python GC
-runs before readiness; normal GC stays enabled. With a wrist reference, head candidates all older than
-the window can wait up to two poll periods, bounded by reference freshness. Late candidates get no extra wait.
-Each poll can process one additional already-ready FIFO anchor to catch up without skipping an anchor or
-widening the default 30 ms tolerance.
+```bash
+"$LEROBOT_PY" -m tools.data.extract_first_frames "$DS" --episodes 0 1
+```
 
-Inspect `episode_invalidated` in `dataset/sync_log.jsonl`. On an unmatched camera,
-`signed_camera_minus_anchor_ms` is positive for a late candidate. `capture_diagnostics.sdk_reads` holds up
-to 16 recent metadata records per stream; `image_fifos` shows pending timestamps and recent selections.
-An SDK gap means the reader missed publications, not necessarily that the sensor missed exposures.
-Compare it with `last_shm_poll_gap_ms` and `recent_gc_pause` to identify reader stalls.
+For episode 0 look under `first_frame/head_frame/head_episode_00000.png`, `first_frame/left_frame/left_episode_00000.png` and `first_frame/right_frame/right_episode_00000.png`. Check the viewpoint, left/right orientation and color.
 
-Optional 344 profile: `~/.config/autolife-collector/s3-head-color-device` contains one verified
-`/dev/v4l/by-path/...` color node. No file means no camera setting is changed. At 30 dataset FPS with
-ALSHM head color, the recorder verifies a D435i color interface already configured for 60 Hz YUYV, disables
-exposure-driven frame-rate changes for the session, and retains auto exposure. Normal exit restores the old
-value; after SIGKILL it may need manual restoration (344 factory value: `exposure_dynamic_framerate=1`).
-Recheck image quality under different lighting. Do not copy another robot's device path.
+## 3. Export joint and EEF combinations
 
-JPEG_DECODER=auto prefers nvJPEG, falling back to OpenCV only during initialization.
-nvjpeg is strict; opencv forces CPU. GPU outputs are owned CPU RGB HWC arrays. Raw depth bypasses JPEG.
-Runtime GPU failure invalidates the active episode; the recorder never silently changes backend.
-With `ALLOW_JPEG_FRAME_FILL=1`, a data-specific error can instead be isolated to one non-reference
-RGB JPEG per episode. The configured decoder must still pass on good data. A verified original copy
-is preferred; otherwise only the immediately preceding written row from that camera can be held.
-Its genuine timestamp must be 0–40 ms before the reference, and the bad publication must itself match the
-normal window. Reference frames, depth, actions and DAgger masks are never filled. On commit,
-`annotations/jpeg_repairs/episode_NNNNNN.json` records row, source row, camera, original timestamps
-and signed source-minus-anchor milliseconds. No repair means no sidecar; a discard publishes nothing.
+Use a saved LeRobot v3 source with `meta/collector_schema.json`. Pass the **source dataset root** and a **new destination** outside it. Choose `--state` and `--action` independently. An unrecorded pose cannot be reconstructed; collect with `WITH_EEF_STATE=1` or `WITH_EEF_ACTION=1` for the side you need.
 
-Image FIFO defaults to 16 per camera; signal history defaults to 64. Consume reference frames in order,
-match nearest peer images, interpolate bounded state brackets and hold only causal action targets.
-The matching wait is max(sync tolerance, state interpolation span), not a per-frame compute deadline.
-Stalls, stale input, interval errors, alignment failures and active FIFO overflow invalidate the entire
-episode. No fabricated frames hide failures. Receive-time fallback is not hardware exposure synchronization.
+| Selection | Output for that vector |
+|---|---|
+| `all` (default) | Keep all recorded dimensions. |
+| `joint` | Retain recorded joints, including the grippers and any head/waist joints. |
+| `eef` | Keep both end-effector poses only: 14 values, no grippers. |
+| `eef+gripper` | Both end-effector poses followed by the left and right grippers. |
 
-## Storage and Recovery
+```bash
+"$LEROBOT_PY" -m tools.data.convert_dataset "$DS" "$OUTPUT_BASE_DIR/hotel_water_joint" --state joint --action joint
+"$LEROBOT_PY" -m tools.data.convert_dataset "$DS" "$OUTPUT_BASE_DIR/hotel_water_eef" --state eef --action eef
+"$LEROBOT_PY" -m tools.data.convert_dataset "$DS" "$OUTPUT_BASE_DIR/hotel_water_mixed" --state joint --action eef+gripper
+```
 
-The image queue defaults to 64 jobs/256 MiB. Depth retains TIFF and native quantization.
-Disk budgets refresh asynchronously; stale checks, exhausted space and image/log failures stop admission.
-Diagnostic JSON serialization runs in one bounded worker; explicit barriers precede start/publication receipts.
-
-BACKGROUND_SAVE=1 is the default. Stop writes for the current episode, persist arrays, relative image paths,
-labels and codec configuration under .collector-queue/<job>, then acknowledge save_queued.
-This means durable staging, not completed publication. At most two episodes wait for one low-priority encoder;
-new capture may overlap encoding. A full queue rejects new capture. F seals and Q exits only after draining.
-Failures retain raw jobs, block new episodes and invalidate any active unfinished capture.
-Restart reconciles publication markers instead of duplicating saves.
-
-BACKGROUND_SAVE=0 saves synchronously and is rejected while unfinished background jobs exist.
-Both modes use the same first-frame export, codec selection, annotations and EpisodeStore transaction.
-Original frame-zero PNGs are hardlinked to first_frame/{head,left,right}_frame with names such as
-head_episode_00000.png. They commit/roll back with the episode, never sample current live images.
-
-VIDEO_ACCELERATOR=cpu does not probe NVENC. auto probes NVENC then VAAPI at startup; explicit requests
-fail if unavailable. Runtime failures never retry on CPU. Hardware video affects RGB only, not depth.
-Startup probes check color/range; each saved output is fully decoded to validate frame count, size, FPS
-and timestamps. Codec receipts live under annotations/video_encoding. Background jobs replay their
-stored configuration, not current environment defaults.
-
-EpisodeStore writes a fresh private workspace, never appending into historical data/videos. It fsyncs
-staged output and a journal, publishes without overwriting, swaps metadata, then marks committed.
-Prepared work rolls back; committed work only cleans up. Raw queue cleanup failure must not turn an
-already committed episode into an apparent failed save. Do not delete live queues, locks or recovery files.
-
-## Labels and Controls
-
-Consult README for current bindings. Factory VR/subtask face buttons require both Grips; DAgger does not.
-Grip immediately transfers authority to the human. Subtask short B marks an exclusive-end boundary;
-long B saves early, leaving unconfirmed tails -1/needs_review. VR_SUBTASK_B_REARM_SEC requires a continuous
-release after acknowledgement, preventing duplicate marks without pausing capture.
-
-DAgger outcomes are separate from expert masks: B saves success, short Y discards, one-second Y saves failure;
-terminal K saves failure. S/Q saves without claiming success and ends the session. No reset is performed.
-The scalar training mask remains the body/gripper AND; per-action masks preserve independent provenance.
-Held old targets never become fresh expert actions; model-only frames have zero expert mask.
-A successful save does not prove physical task completion.
-
-Offline conversion projects state/action, masks and statistics consistently, retaining first frames and
-annotations. Backfill uses v3 per-episode video offsets, never shared-MP4 frame zero for every episode.
-Offline tools require exclusive access and do not invent historical labels.
-See [verification](VALIDATION.md) for software versus hardware acceptance boundaries.
+These commands create three independent exports. Check the new `meta/info.json` and episode counts before training. Keep the original as the source of future exports.

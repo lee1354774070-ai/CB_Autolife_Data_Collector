@@ -45,7 +45,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 **Syntax:** put `NAME=value` **before** `bash` for this invocation only; `export` affects later launches in this shell. Booleans are `0/1`. The first positional argument is the **dataset directory name**; `TASK_TEXT` is the **overall instruction stored with the episode**. Use a short directory name, not a slash-containing path, sentence or shell command.
 
-## 2. Choose what to record first
+## Choose what to record first
 
 | Setting | Default / usual choice | Decision |
 |---|---|---|
@@ -62,7 +62,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 Choose sampling rate, joint/camera layout, action source, additional sensors and annotation schema before starting. Use a new directory for different fields, dimensions, FPS or action semantics. Commission with strict sync first.
 
-## 3. Four modes: choose the entry point and controls
+## Four modes: choose the entry point and controls
 
 **Keyboard (`keyboard`).** The terminal controls the recorder; factory teleoperation supplies motion when collecting demonstrations. This example uses three RGB streams, arms and grippers. Wait for the camera list and interactive prompt. Enter starts, S saves, D discards, F seals and stays ready, Q finalizes and exits.
 
@@ -87,11 +87,18 @@ SUBTASKS_JSON='["Pick up the towel with the right hand","Pass it to the left han
 bash start_lerobot_official_collect.sh hotel_towel_stages
 ```
 
-**DAgger corrections.** Start the resident V4 gateway separately, then start one continuous episode with `COLLECTOR_MODE=dagger ACTION_MODE=joint`. Grip takes over locally, release holds, and the previous live publisher must replan after normal exit. [Gateway, controls and external publisher guide](DAGGER_GATEWAY.md).
+**DAgger (`dagger`).** In a separate robot shell follow the [gateway preflight and dry-run instructions](DAGGER_GATEWAY.md). Keep the V4 gateway running; the headset uses its HTTPS port (default 8447), not the factory app. Once the sensors are ready, the following command records **one episode** without waiting for a start button:
 
-## 4. Save, resume and collect multiple tasks
+```bash
+COLLECTOR_MODE=dagger ACTION_MODE=joint TASK_TEXT='Pick up the water bottle.' \
+  bash start_lerobot_official_collect.sh hotel_water_dagger
+```
 
-- **Save is not reset.** `save_queued` means staged, not durably saved. F requires saving or discarding the current trial, drains the queue and seals while staying ready. Q finalizes; in factory modes it may save a valid pending episode, so do not use Q to discard. In DAgger explicitly choose success, failure-save or discard first; task failure is not an invalid recording. Do not shut down or remove files until the terminal returns.
+Either Grip immediately takes over; release both to hold. B on release saves a success; tap Y to discard; hold Y for at least one second and release to save a task failure. At the terminal enter a letter and press Enter: `B` success, `K` failure, `S` or `Q` save without an outcome, `D` discard. These end the recording session, not the resident gateway.
+
+## Save, resume and collect multiple tasks
+
+- **Save is not reset.** `save_queued` means staged, not durably saved. F requires saving or discarding the current trial, drains the queue and seals while staying ready. Q finalizes; in factory modes it may save a valid pending episode, so do not use Q to discard. In DAgger, a saved task failure is valid data; use `D` to discard rather than `Q`. Do not shut down or remove files until the terminal returns.
 - **Resume:** use the same `OUTPUT_BASE_DIR`, positional directory, schema and FPS after the prior process has fully exited. Change `TASK_TEXT` to append a different overall task in the same dataset; `task_index` identifies it. Per-episode video/Parquet segments are normal and indexed by metadata. Do not concatenate them or let two operators write simultaneously.
 - **Find output:** `dataset/meta/` contains metadata, `data/` frame tables, `videos/` per-camera videos. Three first-frame PNGs live under `dataset/first_frame/{head_frame,left_frame,right_frame}/`, e.g. `head_episode_00000.png`. See `dataset/annotations/subtasks/`, `dagger/` or `jpeg_repairs/` as applicable. Sync diagnostics: `dataset/sync_log.jsonl`. Session logs: sibling `logs/N.*.log`, outside dataset.
 - **When something fails:** stop teleop and discard the current invalid trial. A save timeout is an unknown outcome: inspect the original logs, do not resubmit. When the queue is full, wait for the writer. Preserve staging, locks, journal and known-good data. For skew inspect source and anchor timestamps; for storage errors check the mount. Do not lower the camera count just to start.
@@ -117,4 +124,6 @@ python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/
 "$LEROBOT_PY" -m tools.data.convert_dataset --help
 ```
 
-Use `tools/data/extract_first_frames.py` to backfill missing first-frame images offline. With recorded EEF, `tools/data/convert_dataset.py` lets you choose `joint`, `eef`, `eef+gripper` or `all` independently for state and action, targeting a **new, non-nested directory**. It cannot synthesize missing poses. Use the [deployment acceptance procedure](NEW_ROBOT_DEPLOYMENT.md) on first handoff or after hardware changes.
+[Dataset inspection, first-frame extraction and joint/EEF export commands](INSTRUCTION.md) · [Stationary acceptance after deployment](NEW_ROBOT_DEPLOYMENT.md#stationary)
+
+[Workstation speech](PC_SPEECH.md) · [Four-stream camera sessions](CAMERA_SESSION.md) · [JPEG decoding](GPU_JPEG.md) · [RGB video encoding](GPU_ENCODING.md) · [Headset quick reference](VR_FEEDBACK.md)

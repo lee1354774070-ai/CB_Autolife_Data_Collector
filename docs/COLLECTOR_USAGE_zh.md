@@ -45,7 +45,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 **写法：** `NAME=value` 放在 `bash` **前面**，只影响本次运行；`export` 对当前终端后续运行都有效。布尔值用 `0/1`。脚本后的第一个位置参数是**数据目录名**，`TASK_TEXT` 是写入每条数据的**总任务指令**。不要把空格、斜杠或整段 Shell 命令当作目录名。
 
-## 2. 先决定数据内容
+## 先决定数据内容
 
 | 配置 | 默认 / 常用选择 | 如何决定 |
 |---|---|---|
@@ -62,7 +62,7 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 开录前决定采样率、关节、相机、action 来源、额外传感器和标注。改变字段、维度、FPS 或来源时换新目录；不要向旧数据里混写不同结构。先用默认严格同步做验收。
 
-## 3. 四种模式：选择入口及操作
+## 四种模式：选择入口及操作
 
 **键盘 `keyboard`。** 用终端控制录制；有动作示范时由原厂系统遥操作。下例用三路 RGB、手臂和夹爪。等相机列表和交互提示出现，再按 Enter 开始；S 保存，D 丢弃，F 封口后停留，Q 完成收尾并退出。
 
@@ -87,11 +87,18 @@ SUBTASKS_JSON='["Pick up the towel with the right hand","Pass it to the left han
 bash start_lerobot_official_collect.sh hotel_towel_stages
 ```
 
-**DAgger 纠错。** 单独启动本机 V4 网关，用 `COLLECTOR_MODE=dagger ACTION_MODE=joint` 开始连续录制。无需模型服务器，任一 Grip 立即接管，松开保持，正常结束后由原发布者重新规划。参见[网关、手柄和外部设备接入](DAGGER_GATEWAY_zh.md)。
+**DAgger 纠错（`dagger`）。** 先在另一个机器人终端按[网关指南](DAGGER_GATEWAY_zh.md)完成预检并启动模拟网关，保持该终端运行。头显访问 V4 的 HTTPS 端口（默认 8447），不是原厂 App。随后执行以下命令；传感器就绪后自动录制**一条**，无需按开始键：
 
-## 4. 保存、续录和多任务
+```bash
+COLLECTOR_MODE=dagger ACTION_MODE=joint TASK_TEXT='Pick up the water bottle.' \
+  bash start_lerobot_official_collect.sh hotel_water_dagger
+```
 
-- **保存并不是复位。** `save_queued`/“已暂存”仅表示交给写入器；只有已提交的保存才计数。F 要求先保存或丢弃当前条，然后等后台队列、封口并保持就绪；Q 正常收尾。普通模式的 Q 可能保存当前有效的待处理条目，不要用 Q 代替丢弃。DAgger 必须先明确成功保存、失败保存或丢弃；任务失败标签不等于数据 invalid。终端返回前不关机、不删文件。
+任一 Grip 可立即接管，双手松开后保持。松开 B 保存成功样本；短按再松开 Y 丢弃，长按 Y 至少一秒再松开保存失败样本。也可在终端输入字母再按回车：`B` 成功、`K` 失败、`S` 或 `Q` 不标记结果并保存、`D` 丢弃。结束的是本条录制，不是常驻网关。
+
+## 保存、续录和多任务
+
+- **保存并不是复位。** `save_queued`/“已暂存”仅表示交给写入器；只有已提交的保存才计数。F 要求先保存或丢弃当前条，然后等后台队列、封口并保持就绪；Q 正常收尾。普通模式的 Q 可能保存当前有效的待处理条目，不要用 Q 代替丢弃。DAgger 的任务失败样本可以有效保存；要丢弃用 `D` 而非 `Q`。终端返回前不关机、不删文件。
 - **继续同一数据集：** 同一 `OUTPUT_BASE_DIR`、同一位置参数、同一 schema/FPS，前一进程完全退出后再启动；换 `TASK_TEXT` 可在同一目录顺序加入不同总任务，用 `task_index` 区分。文件可以一条 episode 一个分段，依赖元数据索引，不需要拼接 MP4/Parquet。不同操作者不能同时写这个目录。
 - **检查输出：** `dataset/meta/` 是元数据，`data/` 是帧表，`videos/` 是各相机视频。三路首帧在 `dataset/first_frame/{head_frame,left_frame,right_frame}/`；例 `head_episode_00000.png`。按模式查看 `dataset/annotations/subtasks/`、`dagger/` 或 `jpeg_repairs/`。同步日志在 `dataset/sync_log.jsonl`；终端启动日志在与 dataset 同级的 `logs/N.*.log`。
 - **遇到异常：** `EPISODE INVALID` 时停下遥操作并丢弃当前条；保存回执超时是结果未知，先核对原日志，不能直接再次保存。队列满等写入完成。保留暂存、锁、journal 和已提交数据；相机超窗先查源时间戳和参照路，磁盘报错先核对挂载。不要降低相机数来假装通过。
@@ -117,4 +124,6 @@ python3 -c 'import json, sys; print(json.load(sys.stdin)["robot_type"])' < "$DS/
 "$LEROBOT_PY" -m tools.data.convert_dataset --help
 ```
 
-历史视频可用 `tools/data/extract_first_frames.py` 补提缺失首帧。已录 EEF 的数据可用 `tools/data/convert_dataset.py` 对 state/action 各自选择 `joint`、`eef`、`eef+gripper` 或 `all`；输出必须是全新的非嵌套目录。不会凭空生成未录的位姿。首次交付或设备变更后，按[部署验收](NEW_ROBOT_DEPLOYMENT_zh.md)对实际文件复核。
+[查看数据、补提首帧及组合导出 joint/EEF 的完整命令](INSTRUCTION_zh.md) · [部署后静止实录验收](NEW_ROBOT_DEPLOYMENT_zh.md#stationary)
+
+[电脑语音](PC_SPEECH_zh.md) · [四路相机会话](CAMERA_SESSION_zh.md) · [JPEG 解码](GPU_JPEG_zh.md) · [RGB 视频编码](GPU_ENCODING_zh.md) · [手柄速查](VR_FEEDBACK.md)

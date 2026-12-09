@@ -1,126 +1,69 @@
-# One-command Collector environment setup
+# Configure the recording environment
 
-[简体中文](ENVIRONMENT_SETUP_zh.md). Deploying from a workstation? Start with the [one-terminal deployment guide](NEW_ROBOT_DEPLOYMENT.md) for a new robot, an upgrade, or a change of computer or network. It handles SSH access and the recording directory. The helper below only sets up the Python environment.
+[简体中文](ENVIRONMENT_SETUP_zh.md) · [Deploy a robot](NEW_ROBOT_DEPLOYMENT.md) · [All parameters](PARAMETER_REFERENCE.md)
 
-For an existing deployment with a broken GPU decoder, use the [workstation wizard's automatic nvJPEG repair](NEW_ROBOT_DEPLOYMENT.md#gpu-repair). The manual helper below never repairs another environment in place; its `--check` is read-only.
-
-Run from the Collector directory **on the robot**. Requires Linux x86_64,
-Conda, and an existing ROS 2 Jazzy installation. Python 3.12 is used. This is
-not a Jetson/Thor ARM installer.
+For a new robot or an upgrade, **use the workstation wizard**. Use the robot-side commands below only when a site administrator needs to prepare or check a separate recording environment.
 
 ```bash
-python3 scripts/setup_collector_env.py
+python3 scripts/deploy_collector.py --shell
 ```
 
-Creates an isolated environment named `collector`. `auto` chooses NVIDIA
-CUDA packages when `nvidia-smi` detects an available device, otherwise CPU
-packages. A failed GPU installation/probe fails visibly; it is not silently
-reported as GPU success.
+## Select a backend
+
+| Option | Use it for |
+|---|---|
+| `--backend auto` | Default: use a compatible NVIDIA environment when available, otherwise CPU. |
+| `--backend nvjpeg` | Require NVIDIA JPEG decoding. If the GPU check fails, resolve the driver/environment issue before using this option. |
+| `--backend cpu` | Use CPU decoding, including robots without a supported NVIDIA device. |
+
+The environment **name** does not select a backend. Use `JPEG_DECODER` when recording to choose the image decoder; use `VIDEO_ACCELERATOR` separately to choose the RGB video encoder. To require GPU decoding during an existing site's upgrade, run this on the workstation:
 
 ```bash
-# New GPU environment, fail when NVIDIA hardware/driver is unavailable
-python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg
-
-# CPU-only environment
-python3 scripts/setup_collector_env.py --name collector_cpu --backend cpu
-
-# Clone existing dependencies without modifying the source environment
-python3 scripts/setup_collector_env.py --name collector_gpu --clone lerobot --backend nvjpeg
-
-# Preview without installing or writing files
-python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg --dry-run
-
-# Verify an existing environment without changing its packages/configuration
-python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg --check
-
-python3 scripts/setup_collector_env.py --help
+python3 scripts/deploy_collector.py --mode upgrade --backend nvjpeg --shell
 ```
-
-Use `--conda /path/bin/conda` or `--ros-setup /path/setup.bash` for nonstandard
-installations. The target is `<conda-base>/envs/<name>`; `--clone` accepts an
-environment name or absolute prefix.
-
-## Safety and recovery
-
-Existing environments are never overwritten. `base`, `lerobot`, `robot_env`, `robot_env_v3` and `cuda_env` may be checked, not used as install targets. Concurrent installers for the same target are rejected.
-
-The wizard shows `Package access` before final confirmation. At a network-enabled site it runs one normal Conda clone: cached packages are reused, missing ones fetched without a failed offline trial. The standalone installer asks `download/offline` before changing packages; for unattended use pass `--package-access site` or `--package-access offline`. A site-level offline setting always wins. In offline mode Conda uses only its local cache; pip uses already-installed packages or pinned binary wheels from local directories in `PIP_FIND_LINKS` (no indexes, source builds, dependency downloads or online retry). In that mode preload transitive dependencies separately: `pip check` still verifies them all. A missing cache is reported once; permission, disk, package-source and validation failures stay visible.
-
-For a deployment retry, prefer [the workstation wizard](NEW_ROBOT_DEPLOYMENT.md#clone-recovery). When running the helper directly, append `--resume` to the identical original command only for an installer-owned failure. A completed creation resumes at package installation; a failed creation with an absent target starts from scratch. Ambiguous legacy directories are not changed. A nonempty partial directory from the current creation attempt is preserved under the printed `.collector-incomplete-*/prefix` path; it is not an active environment and may consume disk space.
-
-The script does not install Conda, ROS, SDKs, NVIDIA drivers, factory teleop or
-DAgger dependencies. It does not change system packages, restart services,
-read hardware cameras, publish motion commands or edit shell startup files.
 
 <a id="conda-downloads"></a>
-## Downloading Python with Conda
+## Downloading Python and Conda packages
 
-After approval, a **fresh** environment using only public conda-forge compares upstream and the [Tsinghua mirror](https://mirrors.tuna.tsinghua.edu.cn/help/anaconda/) from the robot. Each HTTPS request reads at most 256 KiB, with a five-second transfer limit. Both request the same public base-Python archive, or the Linux package index if its archive URL is unavailable. The terminal prints both measured rates next to **Conda download route:**. Tsinghua wins if it is more than 25% faster or only it responds. A close race or two unusable samples leaves Conda on its original channel.
-
-The choice applies only to this environment creation; it does not edit Conda configuration or switch a running download. Clones, offline installs, checks, previews, custom channels and restricted channel policies do not run this comparison. A package or integrity failure after selection is reported by Conda, not hidden by a second install.
+For a **fresh online environment using public conda-forge**, keep the default settings. On the robot, look for `Conda download route:` to see whether it uses upstream or the Tsinghua mirror. You do not need to select a country or change `.condarc`. A clone, a custom/restricted channel or an offline site keeps its own sources. An active download does not change route mid-transfer.
 
 <a id="torch-downloads"></a>
-## Automatic Torch downloads
+## Downloading Torch
 
-Use the usual deployment command. After you confirm online package access, the **robot**, not the workstation, checks which CPU or CUDA wheels are missing. It samples at most 512 KiB of the same real wheel over HTTPS on both routes. It prefers official unless [Nanjing University (NJU)](https://help.mirrors.nju.edu.cn/pytorch/) is more than 25% faster or only NJU responds. If neither sample is usable, it tries official first. The terminal reports `Torch download route:` and both sample rates. No country, ping or public IP lookup is required.
+For eligible missing Torch wheels, look for `Torch download route:` (official or NJU). This choice is separate from Conda's. At offline sites preload all matching Conda packages and Python wheels; `--package-access offline` disables downloads. For an interrupted deployment, wait until the old installer exits and [rerun the workstation wizard](NEW_ROBOT_DEPLOYMENT.md#clone-recovery).
 
-- Only missing Torch, torchvision, optional torchaudio and pinned CUDA libraries/Triton are fetched. Triton's NJU PyTorch index points overseas, so the domestic route uses the identical file on [NJU PyPI](https://help.mirror.nju.edu.cn/pypi/?mirror=NJU).
-- Wheels are staged on the Conda volume and checked against the [release's upstream SHA-256 and size](../scripts/torch_wheels.json) before pip runs. A timeout, missing file or truncated transfer can retry that wheel on the other route. A hash mismatch stops installation. Global pip configuration and Conda channels are unchanged.
-- No speed tests for `--check`, `--dry-run`, offline/no-index installs or a fully satisfied Torch stack. Other Collector packages still follow site configuration. An installation already running does not switch routes mid-flight; do not start a second installer alongside it.
+## Manual environment setup on the robot
 
-## Packages and checks
-
-Pinned capture baseline: LeRobot 0.6.0, torch 2.7.1, torchvision 0.22.1,
-datasets 4.8.5, PyArrow 25.0.0, PyAV 15.1.0, NumPy 2.2.6 and OpenCV headless
-4.13.0.92. CUDA uses `cu126`, CPU uses `cpu`, following the
-[official PyTorch pairing](https://pytorch.org/get-started/previous-versions/#v2-7-1).
-Transitive dependencies are still resolved by pip; this is not a complete
-offline lockfile. Training extras and torchcodec are not needed or installed.
-
-**Clones only:** if TorchAudio is already present, its build is aligned with
-torch (`2.7.1+cu126` or `2.7.1+cpu`). If the clone contains Streamlit, its
-version is kept: prefer PyArrow `25.0.0`; use `25.0.1` only when Streamlit
-excludes the baseline and accepts the patch (e.g. Streamlit `1.66.1`). If
-neither pin fits, stop; do not remove Streamlit or ignore `pip check`. Neither
-optional package is added to an environment that did not have it. These pins
-are recorded before pip runs, so an interrupted repair can resume. The factory
-clone source is read-only. If audio is present we also test its native import.
-
-The preflight requires at least 16 GiB free for GPU or 6 GiB for CPU. This is
-a minimum check, not a quota; large clone sources may need more space.
-
-Checks include `pip check`, real recorder/ROS imports, an actual GPU JPEG
-probe when selected, and saving/decoding a tiny synthetic LeRobot dataset in
-a temporary directory. No ROS node is created. These checks do not certify
-real camera synchronization, VR controls, DAgger, depth video or hardware
-video encoding. JPEG decoding and NVENC/VAAPI video encoding remain separate.
-
-## Use the environment
-
-A successful installation sets `LEROBOT_PY` in that environment's Conda
-configuration only. Reactivate it, retaining your usual mode/task options:
+Use Linux x86_64 with Conda and ROS 2 Jazzy already available. Check free space on the Conda volume: at least 6 GiB for CPU or 16 GiB for GPU; large clones can require more. Choose a **new** environment name rather than the factory environment. These examples are alternatives, not a sequence to install all environments.
 
 ```bash
-conda activate collector_gpu
-JPEG_DECODER=nvjpeg TASK_TEXT="Pick up the water bottle." \
-bash start_lerobot_official_collect.sh pick_water
+cd "$HOME/CB_Autolife_Data_Collector"
+python3 scripts/setup_collector_env.py --help
+python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg --dry-run
 ```
-
-Or specify the interpreter without activation:
 
 ```bash
-LEROBOT_PY=/home/ubuntu/miniconda3/envs/collector_gpu/bin/python \
-JPEG_DECODER=nvjpeg TASK_TEXT="Pick up the water bottle." \
-bash start_lerobot_official_collect.sh pick_water
+python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg
 ```
 
-Adjust the path for your Conda installation. `nvjpeg` requires GPU success;
-the recorder's default `auto` permits CPU fallback at startup. Keep
-`ROBOT_PY` pointing to the existing factory `robot_env` for VR/camera helpers.
-`--check` does not configure `LEROBOT_PY` for externally created environments;
-use the explicit path in that case.
+```bash
+python3 scripts/setup_collector_env.py --name collector_cpu --backend cpu
+```
 
-## Validation scope
+`--clone NAME_OR_PREFIX` uses an existing compatible environment as a source. `--conda /absolute/path/to/conda` and `--ros-setup /absolute/path/to/setup.bash` override unusual locations. For the manual installer, `--package-access site` permits downloads subject to site policy. `--resume` retries an incomplete managed install with the same options.
 
-Current merge tests and limitations are recorded in [VALIDATION](VALIDATION.md).
-Environment probes use synthetic inputs and do not certify real teleoperation or DAgger motion.
+To **check** a previously created GPU environment and print its interpreter without reinstalling:
+
+```bash
+python3 scripts/setup_collector_env.py --name collector_gpu --backend nvjpeg --check
+conda run -n collector_gpu python -c 'import sys; print(sys.executable)'
+```
+
+For an ordinary deployed robot, load the saved site and use the interpreter it names. Run the [stationary two-episode test](NEW_ROBOT_DEPLOYMENT.md#stationary).
+
+```bash
+source scripts/source_ros_env.sh
+source "$HOME/.config/autolife_collector/site.env"
+printf '%s\n' "$LEROBOT_PY"
+"$LEROBOT_PY" --version
+```

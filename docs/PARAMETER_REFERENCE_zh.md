@@ -2,14 +2,23 @@
 
 [English](PARAMETER_REFERENCE.md) · [部署教程](NEW_ROBOT_DEPLOYMENT_zh.md) · [使用教程](COLLECTOR_USAGE_zh.md)
 
-范围：正式入口 `start_lerobot_official_collect.sh`、环境安装器、DAgger 入口和底层录制器。表内列出启动器帮助中的所有项、额外可配置的站点选项以及 Python 专有参数。第三方 SDK、ROS 系统变量和进程间私有标记不是 Collector 调参接口。按实际安装版本查帮助，不把站点便捷脚本或桌面启动器的预设当成通用默认值。
+**部署和电脑端启动：** 在电脑的仓库根目录查询选项。
 
 ```bash
+python3 scripts/deploy_collector.py --help
+python3 scripts/start_collection.py --help
+```
+
+**录制参数：** 在已部署机器人的仓库根目录执行。第一条帮助列出全部启动参数；在参数名后加 `--help` 只看该项。例如：
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+source scripts/source_ros_env.sh
+source "$HOME/.config/autolife_collector/site.env"
 bash start_lerobot_official_collect.sh --help
 bash start_lerobot_official_collect.sh MAX_SYNC_DELTA_SEC --help
 python3 scripts/setup_collector_env.py --help
-python3 record_lerobot_official.py --help
-python3 record_lerobot_official.py --max-sync-delta-sec --help
+"$LEROBOT_PY" record_lerobot_official.py --max-sync-delta-sec --help
 ```
 
 **读表：** 环境变量放在 `bash` 前；`task_name [task_text]` 是位置参数。`unset` 表示不设置而非输入这个词，`*`/`auto*` 表示条件默认，不一定能填字面值。开关只写 0/1。下列默认以**统一启动器**为准。最后一列是直接运行 Python 时对应的 CLI；`·` 表示没有或由外层管理，不能把这些 CLI 随意拼在 shell 任务名后。
@@ -44,7 +53,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `WITH_EEF_ACTION` | `0` | 给 action 追加目标双臂位姿14维；不用 state/FK 代替；DAgger 的 EEF 部分训练 mask 为 0。 | `--with-eef-action` |
 | `STATE_EEF_TOPIC` | `/topic_arm_current_robot_eef_pose_<domain>_<id>` | 实测位姿报告话题；覆盖时须保持相同坐标系和单位。 | `--state-eef-topic` |
 | `ACTION_EEF_TOPIC` | `/topic_arm_target_robot_eef_pose_<domain>_<id>` | 目标位姿报告，不是 VR 手柄轨迹。 | `--action-eef-topic` |
-| `ACTION_MODE` | `status_target / DAgger joint` | 常规读状态包控制目标（夹爪取实测）；DAgger 读已审核控制器的显式命令。已删除的 eef 不是合法取值。 | `--action-mode` |
+| `ACTION_MODE` | 常规 `status_target`；DAgger `joint` | 原厂模式取状态包上报的关节目标及夹爪实测值，DAgger 取显式控制指令。末端位姿字段另用 `WITH_EEF_STATE`、`WITH_EEF_ACTION` 开启。 | `--action-mode` |
 | `WITH_FORCE` | `0` | 录双侧 HangKai 六维力，需 SDK 3.x 对应读接口和实时测量。 | `--with-force` |
 | `WITH_TACTILE` | `0` | 录双侧 Agile 触觉点及状态，同步到参考图像；不控制夹爪。 | `--with-tactile` |
 | `TACTILE_EVENT_THRESHOLD_N` | `unset` | 正数 N；须 WITH_TACTILE=1，单手最大触点法向力达阈值时记事件和时间差，不停爪。 | `--tactile-event-threshold-n` |
@@ -132,8 +141,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | 参数 | 启动默认 | 用途与边界 | 录制器 CLI |
 |---|---|---|---|
 | `DAGGER_ROBOT_PROFILE` | 从 ROBOT_TYPE 解析 | 审核过的 s2_v2_2 或 s3_v3_1，与机身编号无关。 | · |
-| `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 原厂 SDK 目录](../dagger/robot_profile.py) | 目录内须有经审核的 `urdfs/robot_v3_1.urdf` 和 `srdfs/robot_v3_1.srdf`；S2 使用随附模型。仅在 S3 的安装路径不同时覆盖。 | · |
-| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | V4 来源根目录；启动前检查版本并使用私有运行副本，不改同事原代码。 | · |
+| `DAGGER_ROBOT_DESCRIPTION_ROOT` | 站点 S3 原厂 SDK 描述目录 | 目录内须有经审核的 `urdfs/robot_v3_1.urdf` 和 `srdfs/robot_v3_1.srdf`；S2 使用随附模型。仅在 S3 的安装路径不同时覆盖。 | · |
+| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | 网关使用的 V4 依赖根目录；仅在站点另行提供配套安装时覆盖。 | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | DAgger 录制线程 CPU 亲和性，例 12-19 仅用于已核实布局；其余按可用核选择，不应挤占控制进程。 | · |
 | `DAGGER_GATEWAY_BIND`, `DAGGER_GATEWAY_PORT` | 127.0.0.1:8756 | 外部动作入口。默认使用回环或 SSH 转发。 | · |
 | `DAGGER_GATEWAY_TOKEN_FILE` | ~/.config/autolife_collector/publisher.token | 发布者密钥。仅账户可读写。 | · |
@@ -202,7 +211,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 |---|---|---|
 | `--name` | `collector` | Conda 环境名，只选位置；不要向原厂环境安装。 |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` 选择依赖及验证后端，与运行时两个编解码开关独立。 |
-| `--package-access` | 询问 | `site`：站点允许时，为缺少的 Torch 包在机器人上比较官方和南大线路。`offline`：只用本地包，不测速、不下载。电脑向导自动传入已确认的策略。 |
+| `--package-access` | 询问 | `site` 按站点策略允许下载；全新公开 conda-forge 环境可选官方/清华，缺失的 Torch wheel 可选官方/南大。`offline` 只用本地缓存和 wheel。 |
 | `--clone` | 不设置 | 按名称或绝对路径克隆兼容环境，不修改源。按站点包策略只克隆一次。 |
 | `--conda` | 自动查找 | 指定 Conda 可执行文件绝对路径。 |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | 安装器检查所 source 的系统 ROS 脚本；不等于更改正式启动器支持的 ROS 版本。 |

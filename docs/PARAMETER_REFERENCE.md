@@ -2,14 +2,23 @@
 
 [中文](PARAMETER_REFERENCE_zh.md) · [Deployment](NEW_ROBOT_DEPLOYMENT.md) · [Operation](COLLECTOR_USAGE.md)
 
-Scope: the official shell launcher, environment installer, DAgger entry point and low-level recorder. Tables cover every launcher-help item, additional site controls and Python-only flags. Third-party SDK/ROS settings and private inter-process markers are not Collector tuning parameters. Query the installed revision: site shortcuts and desktop-launcher presets are not universal defaults.
+**Deployment and workstation recording:** query these commands from the workstation checkout.
 
 ```bash
+python3 scripts/deploy_collector.py --help
+python3 scripts/start_collection.py --help
+```
+
+**Recording parameters:** in the deployed robot checkout, use the launcher's help for all parameters or follow one parameter with `--help`. For example:
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+source scripts/source_ros_env.sh
+source "$HOME/.config/autolife_collector/site.env"
 bash start_lerobot_official_collect.sh --help
 bash start_lerobot_official_collect.sh MAX_SYNC_DELTA_SEC --help
 python3 scripts/setup_collector_env.py --help
-python3 record_lerobot_official.py --help
-python3 record_lerobot_official.py --max-sync-delta-sec --help
+"$LEROBOT_PY" record_lerobot_official.py --max-sync-delta-sec --help
 ```
 
 **Reading the tables:** place environment assignments before `bash`; `task_name [task_text]` are positional. `unset` means leave unset, not the literal string. `*`/`auto*` marks a conditional default, not necessarily a value you can enter. Flags take 0/1. Defaults below are for the **unified launcher**. The last column is the matching direct-recorder CLI; `·` means none or handled outside the recorder. Do not append arbitrary recorder CLI flags to the shell task name.
@@ -44,7 +53,7 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | `WITH_EEF_ACTION` | `0` | Append 14 reported target pose values to action, never measured poses/FK; DAgger EEF expert mask stays zero. | `--with-eef-action` |
 | `STATE_EEF_TOPIC` | `/topic_arm_current_robot_eef_pose_<domain>_<id>` | Measured pose report; any override must retain the same frame and units. | `--state-eef-topic` |
 | `ACTION_EEF_TOPIC` | `/topic_arm_target_robot_eef_pose_<domain>_<id>` | Target pose report, not the VR controller trajectory. | `--action-eef-topic` |
-| `ACTION_MODE` | `status_target / DAgger joint` | Factory uses status targets (measured grippers); DAgger uses explicit controller commands. Removed eef mode is not accepted. | `--action-mode` |
+| `ACTION_MODE` | `status_target / DAgger joint` | Factory uses reported joint targets and measured grippers; DAgger uses explicit controller commands. Add pose fields independently with `WITH_EEF_STATE` and `WITH_EEF_ACTION`. | `--action-mode` |
 | `WITH_FORCE` | `0` | Record both HangKai six-axis sensors; requires SDK 3.x readers and live measurements. | `--with-force` |
 | `WITH_TACTILE` | `0` | Record both Agile tactile arrays and statuses, matched to the reference image; not a gripper controller. | `--with-tactile` |
 | `TACTILE_EVENT_THRESHOLD_N` | `unset` | Positive newtons, requires tactile recording. Annotates a hand's peak point crossing and timing; does not stop the gripper. | `--tactile-event-threshold-n` |
@@ -132,8 +141,8 @@ python3 record_lerobot_official.py --max-sync-delta-sec --help
 | Setting | Launcher default | Purpose and constraints | Recorder CLI |
 |---|---|---|---|
 | `DAGGER_ROBOT_PROFILE` | from ROBOT_TYPE | Reviewed s2_v2_2 or s3_v3_1 calibration, independent of robot number. | · |
-| `DAGGER_ROBOT_DESCRIPTION_ROOT` | [S3 vendor SDK directory](../dagger/robot_profile.py) | Directory containing the reviewed `urdfs/robot_v3_1.urdf` and `srdfs/robot_v3_1.srdf`. S2 uses bundled files. Override nonstandard S3 installation paths here. | · |
-| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | Reviewed V4 dependency parent; validates hashes and uses a private runtime copy. | · |
+| `DAGGER_ROBOT_DESCRIPTION_ROOT` | S3 factory SDK description directory | Directory containing the reviewed `urdfs/robot_v3_1.urdf` and `srdfs/robot_v3_1.srdf`. S2 uses bundled files. Override nonstandard S3 installation paths here. | · |
+| `DAGGER_DEPENDENCY_ROOT` | `vendor/` | Directory containing the compatible V4 dependencies; override only for a site-provided installation. | · |
 | `HG_DAGGER_RECORDER_CPUS` | `auto` | Recorder CPU affinity. 12-19 is site-specific, not a universal setting. Otherwise chosen from available CPUs; leave capacity for control. | · |
 | `DAGGER_GATEWAY_BIND`, `DAGGER_GATEWAY_PORT` | 127.0.0.1:8756 | Publisher endpoint; use loopback or SSH forwarding by default. | · |
 | `DAGGER_GATEWAY_TOKEN_FILE` | ~/.config/autolife_collector/publisher.token | Private publisher credential. | · |
@@ -202,7 +211,7 @@ The **robot-side environment installer** (`python3 scripts/setup_collector_env.p
 |---|---|---|
 | `--name` | `collector` | Conda environment name/location only; do not install into a vendor environment. |
 | `--backend` | `auto` | `auto / cpu / nvjpeg` dependency and probe flavor, independent of the runtime JPEG and video settings. |
-| `--package-access` | ask | `site`: if permitted, missing Torch wheels use the robot's faster eligible official/NJU route. `offline`: no probes or downloads. The wizard supplies the confirmed policy. |
+| `--package-access` | ask | `site` permits downloads per site policy: a fresh public conda-forge install can select upstream/Tsinghua; missing Torch wheels can select official/NJU. `offline` requires a local cache and wheels. |
 | `--clone` | unset | Clone a compatible environment name or absolute prefix without changing it. One clone attempt uses the effective package access policy. |
 | `--conda` | autodetect | Absolute path to the Conda executable. |
 | `--ros-setup` | `/opt/ros/jazzy/setup.bash` | ROS setup sourced by the installer probe; does not switch the production launcher's supported ROS distribution. |
