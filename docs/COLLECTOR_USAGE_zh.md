@@ -78,13 +78,35 @@ COLLECTOR_MODE=keyboard ACTION_MODE=status_target TASK_TEXT='Pick up the water b
 bash start_lerobot_official_collect.sh hotel_water
 ```
 
-**单人遥操作 `vr`。** 头显使用**原厂 App** 连接本站的机器人地址和原厂端口（常见 3000，以站点为准），不打开 8447。确认两手柄已连接。保持 GL+GR，按 A 倒计时开始，B 保存，Y 丢弃。原厂 X 复位未接入；需要复位时先保存/丢弃，在原厂界面操作。终端仍可 Q 退出。下例另外记录头、上腰和深度。
+**单人遥操作 `vr`。** 头显使用**原厂 App** 连接本站的机器人地址和原厂端口（常见 3000，以站点为准），不打开 8447。确认两手柄已连接。保持双 Grip，短按右 A 倒计时开始，右 B 保存。旧版 JSON 用 Y 丢弃、用原厂界面复位；V3 见下表。终端仍可 Q 退出。下例另外记录头、上腰和深度。
 
 ```bash
 COLLECTOR_MODE=vr WITH_HEAD=1 WITH_UPPER_WAIST=1 WITH_WAIST=0 WITH_DEPTH=1 \
 TASK_TEXT='Place the towel in the basket.' \
 bash start_lerobot_official_collect.sh hotel_towel_rgbd
 ```
+
+<a id="factory-v3"></a>
+**原厂 V3 头显（CS3 v2），单人和子任务模式通用。** 通常不填 `VR_INPUT_TOPIC`。原厂只透传右手 A/B，无需配对；开始前先松开面键。
+
+| 什么时候 | 怎么按 | 松开面键时的结果 |
+|---|---|---|
+| 录制中、当前条无效或因断流暂停 | 保持双 Grip 握紧，长按右 A 满 2 秒 | 只丢弃当前未保存的 episode，不需再确认，不动已保存数据。 |
+| 本条保存或丢弃已确认，且没有后台保存 | 先松开双 Grip、双摇杆回中，在 HOME 或 SYNC 模式长按右 B 满 2 秒 | 请求一次已配置的原厂姿态复位，不开始新一条。 |
+| 子任务录制中 | 保持双 Grip，短按 B 或长按 B 满 1 秒 | 分别是标记、提前保存，不是复位。 |
+
+前两行的长按时间用 `VR_V3_HOLD_SEC` 一起调整（默认 2 秒，范围 1–10）。保持 Grip 姿态直到面键松开；中途换握姿、两个面键一起按、跟踪中断或切换模式，手势作废。空闲 ASYNC 会把键值清零，不算松键。长按 A 可能同时显示原厂腕部相机预览；按 B 时保持摇杆回中，避免原厂 B + 左摇杆误触升降。
+
+**可选姿态复位：** 在启动命令前设置 `VR_V3_RESET_REFERENCE="$HOME/.config/autolife_collector/v3_reset_pose_0_367.json"`，替换为本站文件。请现场调试人员提供经核准的 JSON：`robot_suffix`（例如 `"0_367"`）、`robot_model_sha256`（64 位小写十六进制）、`joint_coordinate_space: "sdk_api"`，以及机器人**已独立确认在原厂 ASYNC 复位姿态**时实测的 `joints_pos`。按原厂 `/robot_state_topic_<域>_<机身号>` 的顺序和角度单位，包含 `neck` 3 维、`leg_waist` 4 维、`left_arm` 和 `right_arm` 各 7 维。不能拿任意当前姿态或另一台机器人的数据当基准。不填该参数不影响录制，但不会发送复位运动。发送后若反馈失联，先检查机器人，不要直接重试。
+
+在**机器人终端**可只读预览，以下用 367、域 0 举例：
+
+```bash
+source /opt/ros/jazzy/setup.bash
+python3 scripts/check_teleop.py --robot-id 367 --domain 0 --seconds 30 --show-buttons
+```
+
+看右手按压位——A 是 `0x0008`，B 是 `0x0010`；有位姿或触摸不等于按下。这个预览只在内存模拟普通录制，不发送手势命令。
 
 **子任务 `subtask`。** 同一套原厂 App；一个 episode 仍有一个总任务。以有序 JSON 数组写下阶段，先 GL+GR+A 开始。每个动作完成时保持双 Grip，短按并松 B 标记，最后一个标记自动保存。默认确认后 B 要连续松开 2 秒才可再标；长按 B 至少 1 秒再松开能提前保存，未标记尾段留给人工清洗。终端 N 等同标记，S 提前保存，D 丢弃。阶段边界按录制器接受的帧，不等于按键硬件时间。
 

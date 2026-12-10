@@ -125,11 +125,13 @@ python3 scripts/setup_collector_env.py --help
 |---|---|---|---|
 | `VR_CONTROL` | `0*` | Legacy factory-button switch; prefer explicit COLLECTOR_MODE, do not mix contradictory settings. | · |
 | `VR_START_DELAY_SEC` | `3` | Start countdown after A, 0–30 seconds. B/Y or loss of input cancels it. | · |
+| `VR_V3_HOLD_SEC` | `2` | CS3 only, 1–10 seconds. Hold both Grips + A to discard; with both Grips released, hold B after a saved/discarded episode to request reset. Fires once on face release. | · |
+| `VR_V3_RESET_REFERENCE` | unset | Reviewed robot-specific SDK posture JSON; required for V3 motion, not for recording. See [required fields](COLLECTOR_USAGE.md#factory-v3). | · |
 | `VR_A_LONG_PRESS_SEC` | `1` | Legacy name for subtask button B's hold threshold, 0.2–10 s. Release to save early. | · |
 | `VR_SUBTASK_B_REARM_SEC` | `2` | Continuous release interval after a mark ACK; repeated presses restart it. Terminal N unaffected. | · |
 | `VR_SPEECH` | `1` | Use existing robot TTS; 0 mutes the helper without changing system volume. | · |
 | `VR_DEBUG_INPUT` | `0` | 1 logs raw Grip/face button diagnostics; disable for normal sessions. | · |
-| `VR_INPUT_TOPIC` | `/control_topic_<domain>_<id>` | Factory VR input topic; not the headset URL and not a controller selector. | · |
+| `VR_INPUT_TOPIC` | `auto` | For `vr` and `subtask`, use one factory input per run: legacy JSON (`/control_topic_<domain>_<id>`) or CS3 v2 (`/control_v3_snapshot_<domain>_<id>`). Set an explicit topic to pin it. This is not the headset URL. | · |
 | `VR_RESET_PREFIX` | `/openarmx_teleop_vr_306_v4` | Guarded reset service prefix for compatible V4 only; changing it does not implement factory X reset. | · |
 | `CONTROL_ACK_TIMEOUT_SEC` | `300` | Seconds for a control receipt. A timeout means unknown, not permission to retry or kill encoding. | · |
 | `OMP_NUM_THREADS` | `1*` | OpenMP worker cap if unset; isolated DAgger recorder forces 1. | · |

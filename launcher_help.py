@@ -53,11 +53,13 @@ EXTRA = {
     'COLLECTOR_MODE': ('keyboard (or inferred legacy VR_CONTROL/SUBTASKS_JSON)', 'keyboard|vr|subtask|dagger. keyboard/vr/subtask use factory teleoperation and status_target; dagger records joint output from the resident, model-independent V4 gateway. Recording never enables hardware.'),
     'VR_CONTROL': (0, 'Legacy VR button switch. Prefer COLLECTOR_MODE. Explicit contradictory mode settings are rejected.'),
     'VR_START_DELAY_SEC': (3, 'VR start countdown, seconds in [0,30]. B/Y cancels it; lost input cancels it.'),
+    'VR_V3_HOLD_SEC': (2, 'Factory CS3 only: minimum hold in seconds [1,10]. With both Grips held, release long A to discard the pending episode. With both Grips released, release long B to request a posture reset after a confirmed save/discard.'),
+    'VR_V3_RESET_REFERENCE': ('unset', 'Site-reviewed SDK posture JSON for this robot. Without it V3 pose reset does not publish. See the VR usage guide.'),
     'VR_A_LONG_PRESS_SEC': (1, 'Legacy variable name: B hold threshold in subtask mode, seconds in [0.2,10]. Release with GL+GR held to save early.'),
     'VR_SUBTASK_B_REARM_SEC': (2, 'Subtask B anti-repeat: continuous release seconds after recorder acknowledgement; finite and positive. Retries restart the interval; no queued marks. Does not change terminal N or ordinary VR/DAgger buttons.'),
     'VR_DEBUG_INPUT': (0, '0/1: raw Grip/face and command debug logs; default off. Collection receipts and errors always remain visible.'),
     'VR_SPEECH': (1, '0/1: use the existing robot TTS service. Does not change system volume.'),
-    'VR_INPUT_TOPIC': ('/control_topic_<domain>_<robot>', 'Factory VR input. The reviewed V4 input is /openarmx_teleop_vr_306_v4/vr_input.'),
+    'VR_INPUT_TOPIC': ('auto', 'vr/subtask: use one factory input per run: /control_topic_<domain>_<robot> (JSON) or /control_v3_snapshot_<domain>_<robot> (CS3 v2). Set a topic to pin it. The reviewed V4 JSON input is /openarmx_teleop_vr_306_v4/vr_input.'),
     'VR_RESET_PREFIX': ('/openarmx_teleop_vr_306_v4', 'Guarded reset/status service prefix for compatible V4 only. Factory X reset is NOT integrated; use the factory reset control.'),
     'CONTROL_ACK_TIMEOUT_SEC': (300, 'Maximum wait for a recorder receipt, in seconds. A timeout is an UNKNOWN outcome: inspect logs, do not retry automatically. Normal shutdown waits for finalization and never kills an encoding job at this deadline.'),
     'CAMERA_DETECTION_TIMEOUT_SEC': ('45 with SHM auto/nvjpeg or video acceleration; otherwise 15', 'Launcher wait for camera/dataset initialization, seconds; includes GPU decode startup and encoding probes. Does not relax frame synchronization limits. Explicit values override the default.'),
@@ -121,7 +123,7 @@ def main(argv=None):
         print(f'{name} (default: {default if default is not None else "unset"})\n  {description}\n')
     if not requested:
         print('Keyboard: Enter=start, S=save, D=discard, N=subtask mark, F=seal batch, Q=drain saves and exit.')
-        print('VR/subtask: hold GL+GR; A=start, B=save/mark, Y=discard. Factory X reset is not integrated.')
+        print('VR/subtask: both Grips + tap A=start, B=save/mark. CS3: hold A to discard; released Grips + hold B to reset with a reviewed reference. Legacy JSON: Y=discard.')
 
 
 if __name__ == '__main__':

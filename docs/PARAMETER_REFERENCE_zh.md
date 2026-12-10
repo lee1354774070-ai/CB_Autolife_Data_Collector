@@ -125,11 +125,13 @@ python3 scripts/setup_collector_env.py --help
 |---|---|---|---|
 | `VR_CONTROL` | `0*` | 旧版手柄开关；优先显式选择 COLLECTOR_MODE，不叠加矛盾设置。 | · |
 | `VR_START_DELAY_SEC` | `3` | 按 A 后倒计时（0–30 秒），B/Y 或丢失输入取消。 | · |
+| `VR_V3_HOLD_SEC` | `2` | 仅 CS3，范围 1–10 秒。握住双 Grip 长按 A 丢弃当前条；已保存/丢弃后松开双 Grip 长按 B 请求复位。松开面键时只执行一次。 | · |
+| `VR_V3_RESET_REFERENCE` | 不设置 | 本机经核准的 SDK 复位姿态 JSON；不设置不影响录制，但不会复位运动。见[文件字段](COLLECTOR_USAGE_zh.md#factory-v3)。 | · |
 | `VR_A_LONG_PRESS_SEC` | `1` | 历史变量名：实际是子任务 B 的长按阈值（0.2–10 秒），松开后提前保存。 | · |
 | `VR_SUBTASK_B_REARM_SEC` | `2` | 标记确认后 B 需连续松开多少秒；重复按重计时，不影响终端 N。 | · |
 | `VR_SPEECH` | `1` | 用当前机器人 TTS 服务播报；0 静音，不改系统音量。 | · |
 | `VR_DEBUG_INPUT` | `0` | 1 打印原始 Grip/面键诊断，排障后关闭。 | · |
-| `VR_INPUT_TOPIC` | `/control_topic_<domain>_<id>` | 原厂手柄消息话题；不是头显网络 URL，也不是控制器切换开关。 | · |
+| `VR_INPUT_TOPIC` | `auto` | `vr` 和 `subtask` 每次只使用一路原厂输入：旧版 JSON（`/control_topic_<domain>_<id>`）或 CS3 v2（`/control_v3_snapshot_<domain>_<id>`）。指定话题可锁定该路；这里不是头显网址。 | · |
 | `VR_RESET_PREFIX` | `/openarmx_teleop_vr_306_v4` | 只给具备受保护复位服务的兼容 V4；原厂模式 X 不能靠改前缀实现复位。 | · |
 | `CONTROL_ACK_TIMEOUT_SEC` | `300` | 等控制回执的秒数；超时代表结果未知，勿重发或强杀编码程序。 | · |
 | `OMP_NUM_THREADS` | `1*` | 未设时限制 OpenMP 线程，DAgger 隔离录制固定 1。 | · |

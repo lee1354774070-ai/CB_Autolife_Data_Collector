@@ -55,9 +55,11 @@ python3 scripts/start_collection.py --mode vr --set WITH_EEF_STATE=1 --set WITH_
 | 模式 | 遥操作入口 | 主要按键 |
 |---|---|---|
 | <a id="keyboard"></a>`keyboard` | 原厂遥操作，终端控制录制 | 回车开始，S 保存，D 丢弃，F 封口并继续待命，Q 收尾退出。 |
-| <a id="vr"></a>`vr` | 原厂头显 App | 握住双 Grip，A 开始、B 保存、Y 丢弃。 |
+| <a id="vr"></a>`vr` | 原厂头显 App | 握住双 Grip，短按 A 开始、B 保存。V3 长按 A 丢弃；旧版 JSON 短按 Y 丢弃。 |
 | <a id="subtask"></a>`subtask` | 同一原厂 App | `SUBTASKS_JSON` 定义阶段顺序。握住双 Grip，短按 B 标记，最后一次标记会保存；长按 B 后松开可提前保存。 |
 | <a id="dagger"></a>`dagger` | [常驻 V4 网关](docs/DAGGER_GATEWAY_zh.md)，HTTPS `8447` | 就绪即录，任一 Grip 接管，双手松开保持；B 保存成功，短按 Y 丢弃，长按 Y 后松开保存失败样本。 |
+
+原厂 V3：双 Grip 握住，长按 A 2 秒丢弃当前条；保存或丢弃已确认后，双 Grip 松开、摇杆回中，长按 B 2 秒请求已配置的姿态复位。均在松开面键时执行一次，不需配对或二次确认。见[手柄操作与复位配置](docs/COLLECTOR_USAGE_zh.md#factory-v3)。
 
 **也可直接 SSH 录制**。在**机器人终端**执行：
 

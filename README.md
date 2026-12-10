@@ -55,9 +55,11 @@ python3 scripts/start_collection.py --mode vr --set WITH_EEF_STATE=1 --set WITH_
 | Mode | Teleoperation | Recording controls |
 |---|---|---|
 | <a id="keyboard"></a>`keyboard` | Factory teleoperation; terminal keys | Enter starts, S saves, D discards, F seals and stays ready, Q finalizes and exits. |
-| <a id="vr"></a>`vr` | Factory headset app | Hold both Grips; A starts, B saves, Y discards. |
+| <a id="vr"></a>`vr` | Factory headset app | Hold both Grips: tap A to start, B to save. Discard: hold A on V3; tap Y on legacy JSON. |
 | <a id="subtask"></a>`subtask` | Same factory app | Set `SUBTASKS_JSON`. With both Grips held, tap B to mark a stage; the final mark saves. Hold B and release to save early. |
 | <a id="dagger"></a>`dagger` | [Resident V4 gateway](docs/DAGGER_GATEWAY.md), HTTPS `8447` | Starts recording when ready. Either Grip takes over; release both to hold. B saves success, short Y discards, long Y saves failure. |
+
+On factory V3, hold both Grips and hold A for 2 s to discard the current episode. After a confirmed save/discard, release both Grips, center the sticks and hold B for 2 s to request a configured posture reset. Release the face button once; no second confirmation or pairing. See [headset controls and reset setup](docs/COLLECTOR_USAGE.md#factory-v3).
 
 **Direct SSH also works.** In the **robot shell** run:
 

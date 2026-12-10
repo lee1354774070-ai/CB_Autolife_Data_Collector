@@ -139,13 +139,17 @@ TOPIC_NODE_ID="${ROS_DOMAIN_ID}_${ROBOT_ID}"
 MOTION_LOCK_FILE="${MOTION_LOCK_FILE:-/tmp/lerobot_robot_${TOPIC_NODE_ID}.motion.lock}"
 
 VR_ARGS=("${VR_SCRIPT}" --base-dir "${BASE_DIR}"
-    --topic "${VR_INPUT_TOPIC:-/control_topic_${TOPIC_NODE_ID}}" --tts-topic "/topic_tts_${TOPIC_NODE_ID}"
+    --topic "${VR_INPUT_TOPIC:-auto}" --robot-suffix "${TOPIC_NODE_ID}" --tts-topic "/topic_tts_${TOPIC_NODE_ID}"
     --reset-prefix "${VR_RESET_PREFIX:-/openarmx_teleop_vr_306_v4}"
     --feedback-topic /collector/feedback
     --motion-lock-file "${MOTION_LOCK_FILE}"
     --start-delay "${VR_START_DELAY_SEC:-3}" --command-timeout "${CONTROL_ACK_TIMEOUT_SEC:-300}"
     --a-long-press-sec "${VR_A_LONG_PRESS_SEC:-1.0}"
+    --v3-hold-sec "${VR_V3_HOLD_SEC:-2}"
     --subtask-b-rearm-sec "${VR_SUBTASK_B_REARM_SEC:-2.0}")
+if [[ -n "${VR_V3_RESET_REFERENCE:-}" ]]; then
+    VR_ARGS+=(--v3-reset-reference "$VR_V3_RESET_REFERENCE")
+fi
 if [ "${SUBTASK_COUNT}" -gt 0 ]; then
     VR_ARGS+=(--subtask-mode)
 fi
@@ -521,7 +525,7 @@ if [ "${VR_CONTROL}" = "1" ]; then
         "${ROBOT_PY}" -u "${VR_ARGS[@]}" > >(tee "${LOG_PREFIX}.vr_control.log") 2>&1 &
     VR_PID=$!
     echo "vr_control ${VR_PID} ${LOG_PREFIX}.vr_control.log" >> "${PIDFILE}"
-    echo "  VR controls       : hold GL+GR; A=start, B=save, Y=discard, X=reset only; terminal Q=exit"
+    echo "  VR controls       : both Grips + tap A=start, B=save/mark; see detected input for discard/reset; terminal Q=exit"
     if [ "${SUBTASK_COUNT}" -gt 0 ]; then
         echo "  VR annotation     : short B=mark subtask, last mark saves; hold B >= ${VR_A_LONG_PRESS_SEC:-1.0}s then release=save early"
         echo "  VR anti-repeat    : after acknowledgement, release B continuously for ${VR_SUBTASK_B_REARM_SEC:-2.0}s; retries restart this interval"
