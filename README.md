@@ -33,6 +33,7 @@ Already have a checkout? Run `git pull --ff-only` in it before launching the wiz
 
 | Parameter | When to use it |
 |---|---|
+| `ROBOT_TYPE`, `IMAGE_SOURCE` | Explicit settings override the deployed site. Without either setting, the recording label is `autolife_s3` and the camera transport is detected. On an unconfigured S2, set `ROBOT_TYPE=autolife_s2`. |
 | `WITH_DEPTH` | `0`: head and both hand RGB cameras. `1`: also record head depth. |
 | `WITH_HEAD`, `WITH_UPPER_WAIST`, `WITH_WAIST` | The base vector has 14 arm joints and 2 grippers. Add head (3), upper waist (2) or full leg/waist (4). The two waist options are mutually exclusive. |
 | `WITH_EEF_STATE`, `WITH_EEF_ACTION` | Set either to `1` to append measured or target poses for both hands. Set both for later joint/EEF exports. |

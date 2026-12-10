@@ -49,16 +49,19 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 | 配置 | 默认 / 常用选择 | 如何决定 |
 |---|---|---|
+| `ROBOT_TYPE` | 站点值，否则 `autolife_s3` | 录制标签必须与机身及要续录的数据集一致。未配置的 S2 请设 `ROBOT_TYPE=autolife_s2`。录制默认值不用于选择 DAgger 控制机型。 |
 | `WITH_HEAD`、`WITH_UPPER_WAIST`、`WITH_WAIST` | 普通常规均 0 | 基础为左臂7、右臂7、左右夹爪各1，共16维。其后依次追加头3、上腰2或整腰腿4，两种腰部互斥；头+上腰=21维，头+整腰腿=23维。 |
 | `WITH_DEPTH` | 0 | 默认头、左手、右手三路 RGB；1 加头部深度，变为四路；与是否录头部关节无关。 |
 | `WITH_EEF_STATE`、`WITH_EEF_ACTION` | 均 0，可分别启用 | 各在对应 joint 向量尾部加双臂位姿共14维，单位米、XYZW四元数；需新鲜的实测/目标报告。 |
 | `WITH_FORCE`、`WITH_TACTILE` | 均 0 | 在配备对应 SDK 3.x 传感器的机器记录双手六维力、触觉，作为独立 observation，不是 joint action。`TACTILE_EVENT_THRESHOLD_N` 只标注事件，不提供抓握限力。 |
 | `ACTION_MODE` | 常规 `status_target`；DAgger `joint` | 前者手臂等取状态包的控制目标、夹爪取实测位置；后者记录受控链路实际发布的关节/夹爪目标及纠错来源。不要把实测 state 回退当专家标签。 |
 | `COLLECT_FPS`、`SYNC_REFERENCE_CAMERA`、`MAX_SYNC_DELTA_SEC` | 30 FPS，通常 `hand_left`，0.03 秒 | 前者是数据率，不是相机驱动帧率。其他相机仍需匹配，关节按参考帧时刻插值。不要通过调大误差来掩盖停流。 |
-| `IMAGE_SOURCE`、`JPEG_DECODER`、`VIDEO_ACCELERATOR` | 普通相机自动探测；`auto`；`cpu` | 老接口用 `shm`，SDK 3.x 用 `alshm`；采集中 JPEG 解码和保存 MP4 的视频编码是两件事。按实际后端验证，不因装了 GPU 环境就认定都在 GPU。 |
+| `IMAGE_SOURCE`、`JPEG_DECODER`、`VIDEO_ACCELERATOR` | 相机接口优先站点值，否则自动探测；`auto`；`cpu` | 老接口用 `shm`，SDK 3.x 用 `alshm`。配置过接口时，即使相机正在预热也不换接口。采集中 JPEG 解码和保存 MP4 的视频编码相互独立。 |
 | `ALLOW_JPEG_FRAME_FILL` | 0（严格） | 设为 1，对任一路相机的坏 JPEG、错位或缺帧，仅借同路过去的真帧。头部 RGB 和深度使用同一次采集；不移动关节、动作时刻，不跨 DAgger 接管边界。正常匹配仍默认 30 ms。 |
 | `OUTPUT_BASE_DIR`、`BACKGROUND_SAVE` | 默认本机 `$HOME/collector_data`；后台保存默认 1 | 核对实际路径与可用空间；续采旧数据显式沿用原路径。`save_queued` 仅表示入队，交班或关机前等保存完成。 |
 | `VR_SPEECH`、`VR_START_DELAY_SEC` | 1、3 秒 | 原厂机器人 TTS 和开始倒计时；独立于电脑端向导或管理网页的语音。 |
+
+机器人启动器会直接从 `~/.config/autolife_collector/site.env` 读取 `ROBOT_TYPE` 和 `IMAGE_SOURCE`；当前终端已导出的值或本次命令显式设置优先。若之前覆盖过，运行 `unset ROBOT_TYPE IMAGE_SOURCE` 即可恢复使用站点值。开录前看启动输出中的 `dataset type` 与 `image source`。
 
 开录前决定采样率、关节、相机、action 来源、额外传感器和标注。改变字段、维度、FPS 或来源时换新目录；不要向旧数据里混写不同结构。先用默认严格同步做验收。
 

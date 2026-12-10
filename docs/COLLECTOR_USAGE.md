@@ -49,16 +49,19 @@ bash start_lerobot_official_collect.sh WITH_DEPTH --help
 
 | Setting | Default / usual choice | Decision |
 |---|---|---|
+| `ROBOT_TYPE` | Site setting, otherwise `autolife_s3` | The label must match the chassis and any existing dataset. Set `ROBOT_TYPE=autolife_s2` on an unconfigured S2. The recording fallback does not select a DAgger control profile. |
 | `WITH_HEAD`, `WITH_UPPER_WAIST`, `WITH_WAIST` | All 0 in factory modes | Base order: left arm 7, right arm 7, left/right gripper 1 each = 16. Then head 3, upper waist 2 **or** complete leg/waist 4; the waist choices are mutually exclusive. Head + upper waist = 21; head + full waist = 23. |
 | `WITH_DEPTH` | 0 | Default: head, left-hand and right-hand RGB. 1 adds head depth as a fourth stream; independent of head joint recording. |
 | `WITH_EEF_STATE`, `WITH_EEF_ACTION` | Both 0; independent | Append 14 dual-arm pose values to the respective joint vector (metres, XYZW quaternions). Requires fresh measured/target reports respectively. |
 | `WITH_FORCE`, `WITH_TACTILE` | Both 0 | Record dual six-axis force and tactile observations on equipped SDK 3.x hardware, separate from joint action. `TACTILE_EVENT_THRESHOLD_N` marks events; it is not grip-force control. |
 | `ACTION_MODE` | Factory `status_target`; DAgger `joint` | Factory uses targets reported in the joint state packet and measured gripper positions. DAgger records the controlled joint/gripper command stream and provenance. A state fallback is not an expert label. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | 30 FPS, normally `hand_left`, 0.03 s | Dataset rate, not a driver setting. Peer cameras must match; joints are interpolated at the anchor timestamp. Do not mask a stalled stream by widening tolerance. |
-| `IMAGE_SOURCE`, `JPEG_DECODER`, `VIDEO_ACCELERATOR` | Factory camera auto-detection; `auto`; `cpu` | Legacy SHM uses `shm`; SDK 3.x uses `alshm`. Capture-time JPEG decode and save-time MP4 encoding are independent. Verify the selected backends. |
+| `IMAGE_SOURCE`, `JPEG_DECODER`, `VIDEO_ACCELERATOR` | Site camera interface, otherwise auto-detect; `auto`; `cpu` | Legacy SHM uses `shm`; SDK 3.x uses `alshm`. A configured interface is kept even during camera warmup. JPEG decoding and MP4 encoding are independent. |
 | `ALLOW_JPEG_FRAME_FILL` | 0 (strict) | Set to 1 for corrupt JPEGs, skew or dropped images on any camera. Only borrow a genuine past image from that camera, without moving state/action time or crossing DAgger takeover. Select head RGB/depth together. Normal matching stays at 30 ms by default. |
 | `OUTPUT_BASE_DIR`, `BACKGROUND_SAVE` | Local `$HOME/collector_data` unless explicitly configured; background save defaults to 1 | Check the actual path and free space. For old data explicitly reuse the original parent. `save_queued` is not a durable commit; wait for final save/exit. |
 | `VR_SPEECH`, `VR_START_DELAY_SEC` | 1, 3 s | Factory robot TTS and start countdown; independent of speech on the workstation (CLI or management page). |
+
+The robot launcher reads `ROBOT_TYPE` and `IMAGE_SOURCE` from `~/.config/autolife_collector/site.env` unless the shell or launch command already sets them. After an earlier override, run `unset ROBOT_TYPE IMAGE_SOURCE` to use the site values again. Check `dataset type` and `image source` in the startup output.
 
 Choose sampling rate, joint/camera layout, action source, additional sensors and annotation schema before starting. Use a new directory for different fields, dimensions, FPS or action semantics. Commission with strict sync first.
 

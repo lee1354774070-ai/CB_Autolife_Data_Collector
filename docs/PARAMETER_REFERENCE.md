@@ -33,7 +33,7 @@ python3 scripts/setup_collector_env.py --help
 | `OUTPUT_BASE_DIR` | `$HOME/collector_data` on the robot | Set at the install/upgrade directory prompt: Enter for the recommendation, `keep` for the current path, or enter an absolute robot path. No data is moved. Site/env overrides the fallback. Output is `<parent>/<task_name>/dataset` with sibling `logs/`. Factory configuration is forbidden. | · |
 | `SUBTASKS_JSON` | `[]` | Ordered JSON array of stage strings. Must be nonempty in explicit subtask mode and empty in other explicit modes. | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | Physical number. Factory launcher uses numeric hostname suffix or 283; DAgger resolution otherwise falls back to 300. Always set explicitly on a new robot. | · |
-| `ROBOT_TYPE` | `autolife_s2*` | Only `autolife_s2` and `autolife_s3`. When appending episodes it must match `meta/info.json` exactly. Does not change state/action or the DAgger control profile. | `--robot-type` |
+| `ROBOT_TYPE` | site, then `autolife_s3` | Explicit environment overrides the site. Use `autolife_s2` on S2. Resume requires an exact match with `meta/info.json`; the recording fallback does not select a DAgger control profile. | `--robot-type` |
 | `ROS_DOMAIN_ID` | `0` | Vendor DDS domain; also used in topic suffixes. Not the robot ID. | · |
 | `RMW_IMPLEMENTATION` | `rmw_cyclonedds_cpp` | Local ROS middleware; must match the site. DAgger uses CycloneDDS. | · |
 | `COLLECT_CYCLONEDDS_URI` | `auto` | Collector-specific CycloneDDS XML/URI. Overrides CYCLONEDDS_URI; default is robot-local loopback. | · |
@@ -64,7 +64,7 @@ python3 scripts/setup_collector_env.py --help
 | Setting | Launcher default | Purpose and constraints | Recorder CLI |
 |---|---|---|---|
 | `COLLECT_FPS` | `30` | Dataset FPS and reference cadence check; does not reconfigure camera hardware. | `--fps` |
-| `IMAGE_SOURCE` | `auto*` | Set shm, alshm or ros (not the literal auto). Factory autodetects the head ALSHM marker, else shm. Explicitly select alshm for SDK-based DAgger. | `--image-source` |
+| `IMAGE_SOURCE` | site, then `auto*` | Set `shm`, `alshm` or `ros` (not the literal `auto`). An explicit value overrides the site. Only if both are unset does the launcher detect the head ALSHM marker, otherwise falling back to legacy SHM. | `--image-source` |
 | `IMAGE_POLL_FPS` | `120 / DAgger 60` | Polling Hz for shared-memory publications, not saved FPS. New frames are buffered once. | `--image-poll-fps` |
 | `JPEG_DECODER` | `auto` | auto probes nvJPEG then OpenCV on startup; nvjpeg/opencv force a backend; strict_cpu needs the built strict libjpeg reader. ROS input is already decoded. | `--jpeg-decoder` |
 | `JPEG_DEVICE` | `cuda:0` | CUDA device for nvJPEG; independent of MP4 encoding. | `--jpeg-device` |

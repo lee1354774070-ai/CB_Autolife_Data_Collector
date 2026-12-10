@@ -22,13 +22,20 @@ done
 
 # Use the verified site runtime for ordinary and DAgger launches; never execute
 # site.env as shell code. An explicit environment override still wins.
-if [[ -f "${HOME}/.config/autolife_collector/site.env" && ( -z "${LEROBOT_PY:-}" || -z "${JPEG_DECODER:-}" || -z "${ROBOT_PY:-}" ) ]]; then
+if [[ -f "${HOME}/.config/autolife_collector/site.env" && ( -z "${LEROBOT_PY:-}" || -z "${JPEG_DECODER:-}" ||
+        -z "${ROBOT_PY:-}" || -z "${ROBOT_TYPE:-}" || -z "${IMAGE_SOURCE:-}" ) ]]; then
     site_runtime="$(python3 -IB "${SCRIPT_DIR}/scripts/deploy_site.py")"
     mapfile -t runtime <<< "${site_runtime}"
+    if [[ -n "${runtime[3]:-}" ]]; then export ROBOT_TYPE="${ROBOT_TYPE:-${runtime[3]}}"; fi
+    if [[ -n "${runtime[4]:-}" ]]; then export IMAGE_SOURCE="${IMAGE_SOURCE:-${runtime[4]}}"; fi
     if [[ -n "${runtime[0]:-}" ]]; then export LEROBOT_PY="${LEROBOT_PY:-${runtime[0]}}"; fi
     if [[ -n "${runtime[1]:-}" && "${IMAGE_SOURCE:-}" != "ros" ]]; then export JPEG_DECODER="${JPEG_DECODER:-${runtime[1]}}"; fi
     if [[ -n "${runtime[2]:-}" ]]; then export ROBOT_PY="${ROBOT_PY:-${runtime[2]}}"; fi
 fi
+case "${IMAGE_SOURCE:-}" in
+    ''|shm|alshm|ros) ;;
+    *) echo "ERROR: IMAGE_SOURCE must be shm, alshm or ros; leave it unset for camera detection." >&2; exit 2 ;;
+esac
 
 # Keep small telemetry/image operations from creating competing BLAS pools.
 # Explicit operator settings win; video/image writer concurrency is unchanged.
@@ -78,7 +85,8 @@ SUBTASKS_JSON="${SUBTASKS_JSON:-[]}"
 # In particular, DAgger must never accidentally start the factory VR helper.
 MODE_CONFIG="$(python3 "${SCRIPT_DIR}/collector_modes.py" --mode "${COLLECTOR_MODE:-}" \
     --vr-control "${VR_CONTROL}" --subtasks-json "${SUBTASKS_JSON}")"
-read -r COLLECTOR_MODE VR_CONTROL SUBTASK_COUNT <<< "${MODE_CONFIG}"
+# This fallback labels recordings only; never export it as a DAgger control profile.
+read -r COLLECTOR_MODE VR_CONTROL SUBTASK_COUNT RECORDING_ROBOT_TYPE <<< "${MODE_CONFIG}"
 printf 'AutoLife Collector | mode=%s | %s\n' "${COLLECTOR_MODE}" "${SCRIPT_DIR}"
 if [ "${COLLECTOR_MODE}" = "dagger" ]; then
     # Keep the recorder separate from the resident command owner.
@@ -273,6 +281,7 @@ fi
 echo "  task name   : ${TASK_NAME}"
 echo "  task text   : ${TASK_TEXT}"
 echo "  dataset root: ${DATASET_ROOT}"
+echo "  dataset type: ${RECORDING_ROBOT_TYPE}"
 echo "  topic id    : ${TOPIC_NODE_ID}"
 echo "  reset policy: allowed only while paused after Save/Discard"
 echo "  run log seq : ${RUN_SEQ}"
@@ -297,6 +306,7 @@ if [[ -z "${IMAGE_SOURCE:-}" && -e /dev/shm/alshm_camera_rgbd_head_rgbd ]]; then
     IMAGE_SOURCE=alshm
 fi
 IMAGE_SOURCE="${IMAGE_SOURCE:-shm}"
+echo "  image source: ${IMAGE_SOURCE}"
 if [ "${IMAGE_SOURCE}" = "alshm" ]; then
     START_HAND_PRODUCER=0
     # The launcher also waits for cold Python and LeRobot imports.
@@ -368,6 +378,7 @@ RECORDER_ARGS=(
     --output-dir "${DATASET_ROOT}"
     --repo-id "local/${TASK_NAME}"
     --task-name "${TASK_TEXT}"
+    --robot-type "${RECORDING_ROBOT_TYPE}"
     --subtasks-json "${SUBTASKS_JSON}"
     --motion-lock-file "${MOTION_LOCK_FILE}"
     --fps "${COLLECT_FPS}"

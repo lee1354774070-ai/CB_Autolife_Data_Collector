@@ -33,6 +33,7 @@ python3 scripts/deploy_collector.py --shell
 
 | 参数 | 用途与常用值 |
 |---|---|
+| `ROBOT_TYPE`、`IMAGE_SOURCE` | 启动器优先用本次显式设置，其次用部署时保存的站点值。都未指定时，录制标签用 `autolife_s3`，相机接口自动探测。未配置的 S2 请设 `ROBOT_TYPE=autolife_s2`。 |
 | `WITH_DEPTH` | `0` 录头部及双手三路 RGB；`1` 再录头部深度。 |
 | `WITH_HEAD`、`WITH_UPPER_WAIST`、`WITH_WAIST` | 基础为 14 维手臂和 2 维夹爪；可加头部 3 维、上腰 2 维或完整腿腰 4 维。两个腰部开关互斥。 |
 | `WITH_EEF_STATE`、`WITH_EEF_ACTION` | 分别追加双手实测位姿和目标位姿；后续要自由组合导出，采集时两项都设 `1`。 |

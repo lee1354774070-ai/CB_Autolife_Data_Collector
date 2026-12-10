@@ -12,7 +12,10 @@ import tempfile
 
 SETTINGS = Path(".config/autolife_collector/site.env")
 RUNTIME = ("LEROBOT_PY", "JPEG_DECODER")
-LAUNCH_RUNTIME = (*RUNTIME, "ROBOT_PY")  # Read the helper; upgrades may not rewrite its site setting.
+# Append-only order for the launcher's mapfile. Reading a site setting must
+# not make it writable by the environment upgrader (which uses RUNTIME).
+LAUNCH_RUNTIME = (*RUNTIME, "ROBOT_PY", "ROBOT_TYPE", "IMAGE_SOURCE")
+LAUNCH_ASSIGNMENT = re.compile(rf"^\s*(?:export\s+)?(?:{'|'.join(LAUNCH_RUNTIME)})=")
 FIELDS = {"ROBOT_ID", "ROBOT_TYPE", "ROS_DOMAIN_ID", "OUTPUT_BASE_DIR", "ROBOT_PY",
           "START_HAND_PRODUCER", "IMAGE_SOURCE", *RUNTIME}
 
@@ -25,7 +28,7 @@ def site(path, extra_fields=(), *, runtime_only=False):
     raw = path.read_bytes()
     found = {}
     for line in raw.decode().splitlines():
-        if runtime_only and not re.match(r"^\s*(?:export\s+)?(?:LEROBOT_PY|JPEG_DECODER|ROBOT_PY)=", line):
+        if runtime_only and not LAUNCH_ASSIGNMENT.match(line):
             continue
         words = shlex.split(line, comments=True)
         if words[:1] == ["export"]:

@@ -110,6 +110,17 @@ class CollectorModeTest(unittest.TestCase):
                 if mode == "dagger":
                     self.assertIn("resident gateway is not running", result.stderr)
 
+    def test_recording_default_does_not_select_a_dagger_control_profile(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, HOME=home, ROBOT_ID='999', ROS_DOMAIN_ID='211',
+                       COLLECTOR_MODE='dagger', VR_CONTROL='', SUBTASKS_JSON='[]')
+            for key in ('ROBOT_TYPE', 'DAGGER_ROBOT_PROFILE'):
+                env.pop(key, None)
+            result = subprocess.run(['bash', str(self.launcher), 'example', '--check'],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Set DAGGER_ROBOT_PROFILE', result.stderr)
+
     def test_help_states_dagger_requirements_and_no_publish_default(self):
         result = subprocess.run(["bash", str(self.launcher), "COLLECTOR_MODE", "--help"],
                                 text=True, capture_output=True, timeout=5)

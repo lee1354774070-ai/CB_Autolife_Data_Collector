@@ -20,7 +20,7 @@ from collector.sensors.camera_config import (
 )
 from collector.cli_help import show_requested_parameter_help
 from recording_paths import guard_recording_paths
-from collector.schema.robot_labels import ROBOT_TYPES, S2_LABEL, check_robot_type
+from collector.schema.robot_labels import DEFAULT_RECORDING_ROBOT_TYPE, ROBOT_TYPES, check_robot_type
 from subtask_annotations import parse_subtasks
 from collector.sensors.tactile_limit import EVENT_OPTION, OPTION as TACTILE_LIMIT_ENV, event_threshold, reject_unverified_factory_limit
 
@@ -109,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
         help='Ordered subtask texts as a JSON array. Empty [] disables annotation. Example: \'["pick", "place"]\'.',
     )
     parser.add_argument(
-        "--robot-type", choices=ROBOT_TYPES, default=os.environ.get("ROBOT_TYPE", S2_LABEL),
+        "--robot-type", choices=ROBOT_TYPES, default=os.getenv("ROBOT_TYPE") or DEFAULT_RECORDING_ROBOT_TYPE,
         help="Dataset chassis label. To resume, use the exact label already in meta/info.json. Does not change ROS topics.",
     )
     parser.add_argument(

@@ -33,7 +33,7 @@ python3 scripts/setup_collector_env.py --help
 | `OUTPUT_BASE_DIR` | 机器人上的 `$HOME/collector_data` | 在新装/升级的目录提示中设置：回车用推荐位置，`keep` 沿用当前目录，或填机器人上的绝对路径。不搬动数据，不要求 NAS。显式环境/站点路径优先；输出为 `<父目录>/<任务目录>/dataset`，`logs/` 与 `dataset/` 同级。禁止使用原厂配置目录。 | · |
 | `SUBTASKS_JSON` | `[]` | 有序 JSON 字符串数组；显式 subtask 必须非空，其他显式模式不可携带非空计划。 | `--subtasks-json` |
 | `ROBOT_ID` | `auto` | 实际机身编号；普通启动器读主机名的数字后缀，无后缀回退 283，DAgger 自身回退 300；新机务必显式填写。 | · |
-| `ROBOT_TYPE` | `autolife_s2*` | 只接受 `autolife_s2` 或 `autolife_s3`，续录时必须与 `meta/info.json` 完全一致。不改 state/action 或 DAgger 控制机型。 | `--robot-type` |
+| `ROBOT_TYPE` | 站点值，否则 `autolife_s3` | 显式环境变量优先于站点配置。S2 使用 `autolife_s2`。续录时必须与 `meta/info.json` 完全一致；录制默认值不用于选择 DAgger 控制机型。 | `--robot-type` |
 | `ROS_DOMAIN_ID` | `0` | 与原厂发布端一致的 DDS 域，也用于话题后缀；不是机器人编号。 | · |
 | `RMW_IMPLEMENTATION` | `rmw_cyclonedds_cpp` | 本机 ROS 中间件，需与原厂兼容；DAgger 固定使用 CycloneDDS。 | · |
 | `COLLECT_CYCLONEDDS_URI` | `auto` | 采集器专用 CycloneDDS XML/路径，优先于 CYCLONEDDS_URI；都未设时采集器使用本机回环。 | · |
@@ -64,7 +64,7 @@ python3 scripts/setup_collector_env.py --help
 | 参数 | 启动默认 | 用途与边界 | 录制器 CLI |
 |---|---|---|---|
 | `COLLECT_FPS` | `30` | 数据集帧率（Hz），同时校验参考帧间隔；不修改硬件相机帧率。 | `--fps` |
-| `IMAGE_SOURCE` | `auto*` | 可设置 shm、alshm 或 ros（不是字面值 auto）。普通未设时按头部 ALSHM 探测，否则 shm；DAgger 新 SDK 显式设 alshm。 | `--image-source` |
+| `IMAGE_SOURCE` | 站点值，否则 `auto*` | 可设置 `shm`、`alshm` 或 `ros`（不是字面值 `auto`）。显式设置优先于站点配置；两处都未设时才探测头部 ALSHM 标记，找不到则使用旧 SHM。 | `--image-source` |
 | `IMAGE_POLL_FPS` | `120 / DAgger 60` | 读取共享内存的轮询 Hz；只缓存新发布的帧，不等于录制 FPS。 | `--image-poll-fps` |
 | `JPEG_DECODER` | `auto` | auto 启动探针优先 nvjpeg、失败可退 opencv；显式 nvjpeg/opencv 固定后端；strict_cpu 需构建严格 libjpeg 检查器。ROS 已解码。 | `--jpeg-decoder` |
 | `JPEG_DEVICE` | `cuda:0` | nvJPEG 的 CUDA 设备；与 MP4 编码器无关。 | `--jpeg-device` |

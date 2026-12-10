@@ -266,7 +266,7 @@ class RecorderStorageTest(unittest.TestCase):
                 with self.subTest(robot_type=robot_type), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
                     root = Path(directory) / 'dataset'
                     os.environ.pop('ROBOT_TYPE', None)
-                    if robot_type == 'autolife_s3':
+                    if robot_type == 'autolife_s2':
                         os.environ['ROBOT_TYPE'] = robot_type
                     history = {}
                     for index, background in enumerate((first_background, not first_background)):

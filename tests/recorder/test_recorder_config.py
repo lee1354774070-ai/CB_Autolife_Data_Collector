@@ -21,10 +21,10 @@ class RecorderConfigTest(unittest.TestCase):
     def test_only_canonical_robot_types_from_environment_or_cli(self):
         base = ['--output-dir', '/unused']
         for site, cli, expected in (
-            (None, None, 'autolife_s2'), ('unknown', None, None),
+            (None, None, 'autolife_s3'), ('', None, 'autolife_s3'), ('unknown', None, None),
             ('autolife_s2', None, 'autolife_s2'), ('autolife_s3', None, 'autolife_s3'),
             ('autolife_s3', 'unknown', None), (None, 's2', None),
-            ('autolife_s3', 'autolife_s2', 'autolife_s2'),
+            ('autolife_s3', 'autolife_s2', 'autolife_s2'), ('autolife_s2', 'autolife_s3', 'autolife_s3'),
         ):
             with self.subTest(site=site, cli=cli), patch.dict(os.environ):
                 if site is None:
@@ -145,6 +145,7 @@ class RecorderConfigTest(unittest.TestCase):
             output = Path(directory) / 'unused'
             for task, extra in [('test', {'WITH_HEAD': 'true'}), ('test', {'WITH_DEPTH': '2'}),
                                 ('test', {'ROBOT_TYPE': 'unknown'}),
+                                ('test', {'IMAGE_SOURCE': 'typo'}),
                                 ('../outside', {}), ('--unknown', {})]:
                 env = dict(os.environ, OUTPUT_BASE_DIR=str(output), COLLECTOR_MODE='keyboard',
                            VR_CONTROL='0', SUBTASKS_JSON='[]', **extra)

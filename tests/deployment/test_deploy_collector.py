@@ -582,7 +582,8 @@ if action == 'create' and '--recovery-for' in args:
     def test_direct_launcher_uses_site_helper_and_respects_explicit_override(self):
         self.config.parent.mkdir(parents=True)
         self.config.write_text('export ROBOT_PY=/usr/bin/python3\nexport LEROBOT_PY=/unused\nexport JPEG_DECODER=nvjpeg\n')
-        env = dict(os.environ, LEROBOT_PY='/existing', JPEG_DECODER='opencv', WITH_UPPER_WAIST='1', WITH_WAIST='1')
+        env = dict(os.environ, LEROBOT_PY='/existing', JPEG_DECODER='opencv', ROBOT_TYPE='autolife_s2',
+                   IMAGE_SOURCE='shm', WITH_UPPER_WAIST='1', WITH_WAIST='1')
         env.pop('ROBOT_PY', None)
         for override in (None, '/explicit/python'):
             if override:
@@ -597,6 +598,31 @@ if action == 'create' and '--recovery-for' in args:
             else:
                 self.assertNotIn('+ export ROBOT_PY=/usr/bin/python3', run.stderr)
                 self.assertNotIn('deploy_site.py', run.stderr)
+
+    def test_direct_launcher_resolves_chassis_transport_and_decoder_independently(self):
+        self.config.parent.mkdir(parents=True)
+        # Observe the actual shell environment on its deliberate pre-hardware exit.
+        hook = self.home/'observe.bash'
+        hook.write_text("""trap 'printf "%s|%s|%s\\n" "${ROBOT_TYPE:-}" "${IMAGE_SOURCE:-}" "${JPEG_DECODER:-}"' EXIT\n""")
+        for site_type, site_source, overrides, expected in (
+            ('autolife_s3', 'alshm', {'JPEG_DECODER':'opencv'}, 'autolife_s3|alshm|opencv'),
+            ('autolife_s2', 'shm', {}, 'autolife_s2|shm|nvjpeg'),
+            ('autolife_s3', 'alshm', {'ROBOT_TYPE':'autolife_s2','IMAGE_SOURCE':'ros'}, 'autolife_s2|ros|'),
+            ('autolife_s2', 'ros', {'ROBOT_TYPE':'autolife_s3'}, 'autolife_s3|ros|'),
+            ('autolife_s2', 'ros', {'IMAGE_SOURCE':'alshm'}, 'autolife_s2|alshm|nvjpeg'),
+        ):
+            with self.subTest(site=site_type, source=site_source, overrides=overrides):
+                self.config.write_text(f"export ROBOT_TYPE={site_type}\nexport IMAGE_SOURCE={site_source}\n"
+                                       "export JPEG_DECODER=nvjpeg\n")
+                env = dict(os.environ, HOME=str(self.home), BASH_ENV=str(hook), LEROBOT_PY='/already/set',
+                           ROBOT_PY='/usr/bin/python3', WITH_WAIST='1', WITH_UPPER_WAIST='1')
+                for key in ('ROBOT_TYPE','IMAGE_SOURCE','JPEG_DECODER'):
+                    env.pop(key, None)
+                run = subprocess.run(['bash',wizard.ROOT/'start_lerobot_official_collect.sh'],
+                                     env={**env,**overrides}, capture_output=True, text=True, timeout=5)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn('cannot both be 1', run.stderr)
+                self.assertEqual(run.stdout.strip(), expected)
 
     def test_background_worker_blocks_deployment_without_any_dataset_lock(self):
         pid = target.PROC/'12345'

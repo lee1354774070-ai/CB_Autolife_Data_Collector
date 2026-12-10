@@ -32,8 +32,11 @@ DEPTH_ENCODER_THREADS
 SPELLINGS = {'COLLECT_FPS': 'fps', 'COLLECT_VCODEC': 'vcodec',
              'STATE_READY_TIMEOUT_SEC': 'state-warmup-sec'}
 DEFAULTS = {'CAMERA_WARMUP_SEC': 10, 'MIN_CAMERAS': 'all selected (3 RGB / 4 RGB+depth)',
-            'SUBTASKS_JSON': '[]', 'SYNC_REFERENCE_CAMERA': 'hand_left when active'}
+            'SUBTASKS_JSON': '[]', 'SYNC_REFERENCE_CAMERA': 'hand_left when active',
+            'IMAGE_SOURCE': 'site setting, otherwise automatic detection'}
 NOTES = {
+    'ROBOT_TYPE': 'The launcher uses the explicit value, then site.env, then the S3 recording default. Set autolife_s2 on an unconfigured S2. This fallback does not select a DAgger control profile.',
+    'IMAGE_SOURCE': 'The launcher uses the explicit value, then site.env. Only when both are unset does it detect ALSHM from the head camera marker, otherwise falling back to shm.',
     'ACTION_MODE': 'keyboard/vr/subtask: status_target. dagger: joint. Add EEF with WITH_EEF_STATE/WITH_EEF_ACTION; the old eef action mode was removed.',
     'IMAGE_POLL_FPS': 'DAgger defaults to 60 Hz; other modes use 120 Hz.',
     'IMAGE_WRITER_THREADS': 'DAgger defaults to 2. Zero is synchronous and may stall capture.',

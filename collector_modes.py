@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from collector.schema.robot_labels import S2_LABEL, check_robot_type
+from collector.schema.robot_labels import DEFAULT_RECORDING_ROBOT_TYPE, check_robot_type
 from subtask_annotations import parse_subtasks
 from collector.sensors.tactile_limit import EVENT_OPTION, OPTION, event_threshold, reject_unverified_factory_limit
 
@@ -43,7 +43,8 @@ def main() -> None:
     parser.add_argument("--subtasks-json", default="[]")
     args = parser.parse_args()
     try:
-        check_robot_type(os.environ.get("ROBOT_TYPE", S2_LABEL))
+        recording_label = os.getenv("ROBOT_TYPE") or DEFAULT_RECORDING_ROBOT_TYPE
+        check_robot_type(recording_label)
         subtasks = parse_subtasks(args.subtasks_json)
         mode, vr_control = resolve_mode(args.mode, args.vr_control, subtasks)
         if OPTION in os.environ:
@@ -53,7 +54,7 @@ def main() -> None:
     except ValueError as exc:
         parser.error(str(exc))
     # Only closed-set tokens and integers reach the launcher's read command.
-    print(mode, int(vr_control), len(subtasks))
+    print(mode, int(vr_control), len(subtasks), recording_label)
 
 
 if __name__ == "__main__":
