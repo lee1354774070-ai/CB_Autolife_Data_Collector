@@ -20,10 +20,26 @@ CHANNELS = {
 }
 
 
+def _attach_camera(opener, channel, busy, logger):
+    """Retry only SDK header contention during startup, never in the frame loop."""
+    delays = (.005, .010, .020, .040, .080, .160)
+    for attempt in range(len(delays) + 1):
+        try:
+            return opener(channel, start="latest")
+        except busy as exc:
+            if attempt == len(delays):
+                raise RuntimeError(
+                    f"{channel.spec.name}: SDK header still busy after {attempt + 1} camera attachment attempts"
+                ) from exc
+            if attempt == 0 and logger is not None:
+                logger.warning(f"{channel.spec.name}: SDK header busy at camera startup; retrying attachment")
+            time.sleep(delays[attempt])
+
+
 class AlshmCameraReader:
     def __init__(self, camera_names, logger=None, *, allow_incomplete_packet=False):
         try:
-            from autolife_robot_sdk import GLOBAL_VARS
+            from autolife_robot_sdk import GLOBAL_VARS, shm
             from autolife_robot_sdk.shm import ReadStatus, ShmError
             from autolife_robot_sdk.shm.camera import PixelFormat
             from autolife_robot_sdk.shm.catalog import open_camera_channel, robot_camera_channels
@@ -58,7 +74,8 @@ class AlshmCameraReader:
                     for plane in channel.spec.planes if names.get(plane.output) in requested
                 }
                 if sensors:
-                    self.readers.append((channel.spec.name, open_camera_channel(channel, start="latest"), sensors))
+                    reader = _attach_camera(open_camera_channel, channel, getattr(shm, "WouldBlockError", ()), logger)
+                    self.readers.append((channel.spec.name, reader, sensors))
                     found.update(sensors.values())
                     if channel_name.endswith("_jpeg"):
                         self.jpeg_sources.update({name: (channel, sensor) for sensor, name in sensors.items()})

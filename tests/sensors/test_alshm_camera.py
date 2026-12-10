@@ -1,9 +1,9 @@
 from collections import deque
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
-from collector.sensors.alshm_camera import AlshmCameraReader
+from collector.sensors.alshm_camera import AlshmCameraReader, _attach_camera
 from collector.sensors.shm_camera import PIXEL_FORMAT_BGR, PIXEL_FORMAT_MJPEG
 
 
@@ -15,6 +15,40 @@ def packet(source, capture, ms, fmt, data, size=(2, 2)):
     plane = NS(sensor_id=0, source_frame_id=source, capture_id=capture, publish_epoch_ns=stamp,
                width=size[0], height=size[1], pixel_format=fmt, data=data)
     return NS(status="frame", frame=NS(planes=(plane,), meta=NS(publish_epoch_ns=stamp)))
+
+
+class CameraAttachmentTest(unittest.TestCase):
+    @patch("collector.sensors.alshm_camera.time.sleep")
+    def test_busy_header_retries_same_camera_at_latest(self, sleep):
+        class Busy(RuntimeError):
+            pass
+
+        channel, reader, logger = NS(spec=NS(name="right_jpeg")), object(), Mock()
+        opener = Mock(side_effect=[Busy(), Busy(), reader])
+        self.assertIs(_attach_camera(opener, channel, Busy, logger), reader)
+        self.assertEqual(opener.call_args_list, [call(channel, start="latest")] * 3)
+        self.assertEqual(sleep.call_args_list, [call(.005), call(.010)])
+        logger.warning.assert_called_once()
+
+    @patch("collector.sensors.alshm_camera.time.sleep")
+    def test_persistent_contention_and_other_sdk_errors(self, sleep):
+        class Busy(RuntimeError):
+            pass
+
+        channel, opener = NS(spec=NS(name="head_rgbd")), Mock(side_effect=Busy("busy"))
+        with self.assertRaisesRegex(RuntimeError, "head_rgbd.*7 camera attachment attempts") as caught:
+            _attach_camera(opener, channel, Busy, None)
+        self.assertIsInstance(caught.exception.__cause__, Busy)
+        self.assertEqual(opener.call_count, 7)
+        self.assertLess(sum(item.args[0] for item in sleep.call_args_list), .32)
+        for busy in (Busy, ()):  # Also support SDKs without a public WouldBlockError.
+            opener.reset_mock()
+            sleep.reset_mock()
+            opener.side_effect = FileNotFoundError("missing camera")
+            with self.assertRaises(FileNotFoundError):
+                _attach_camera(opener, channel, busy, None)
+            opener.assert_called_once_with(channel, start="latest")
+            sleep.assert_not_called()
 
 
 class WristRecoveryTest(unittest.TestCase):
