@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Synthetic SHM-reader/color-copy microbenchmark; never opens a real camera.
 
-Run from the repository root with ``python tests/benchmark_shm_reader.py``.
+Run from the repository root with ``python tools/diagnostics/benchmark_shm_reader.py``.
 Fixtures live in an isolated TemporaryDirectory and are removed afterwards.
-Results measure cached file reads and color conversion, not end-to-end camera
-delivery, hardware JPEG decode, robot control latency, or synchronization.
+Compare opening files per call versus reusing the same validated reader.
+Timings cover cached file reads and color conversion, not camera delivery,
+hardware JPEG decode, robot control latency, or synchronization.
 """
 
 from __future__ import annotations

@@ -32,8 +32,8 @@ class ShmCameraTest(unittest.TestCase):
             for bad in (stable[:3], (stable[0], 10**10, 10**10, 3, 1, 10**22),
                         (*stable, -1, 1, 1), (*stable, 6, 1, 1)):
                 self.assertIsNone(read_shm_frame(spec, bad))
-            with patch('collector.sensors.shm_camera.read_shm_metadata', return_value=(stable[0] + 1, *stable[1:])):
-                self.assertIsNone(read_shm_frame(spec, stable))
+            Path(spec.meta_path).write_bytes(struct.pack(SHM_METADATA_FORMAT, stable[0] + 1, *stable[1:]))
+            self.assertIsNone(read_shm_frame(spec, stable))
 
     def test_shm2_cannot_read_past_its_published_slot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -257,15 +257,17 @@ class PersistentShmReaderTest(unittest.TestCase):
 
     def test_rejects_metadata_inode_change_even_with_same_timestamp(self):
         pread = os.pread
+        buffer_inode = os.stat(self.spec.buffer_path).st_ino
         def replacing_read(fd, count, offset):
             data = pread(fd, count, offset)
-            if fd == self.reader._buffer.fd:
+            if os.fstat(fd).st_ino == buffer_inode:
                 path = Path(self.spec.meta_path + '.new')
                 path.write_bytes(struct.pack(SHM_METADATA_FORMAT, *self.header))
                 path.replace(self.spec.meta_path)
             return data
         with patch('collector.sensors.shm_camera.os.pread', side_effect=replacing_read):
             self.assertIsNone(self.reader.read_frame())
+            self.assertIsNone(read_shm_frame(self.spec, self.header))
 
     def test_rejects_buffer_inode_change_during_copy(self):
         pread = os.pread

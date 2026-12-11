@@ -436,7 +436,7 @@ RECORDER_ARGS=(
 RECORDER_PREFIX=()
 if [ "${ALLOW_JPEG_FRAME_FILL:-0}" = "1" ]; then
     RECORDER_ARGS+=(--allow-jpeg-frame-fill)
-    echo "  bad peer JPEG     : one previous-frame hold per episode, <=40 ms; annotated"
+    echo "  camera gap repair : all cameras, genuine past frames only; <=3 consecutive rows/camera, row span <=3 frame periods and <=100 ms; annotated"
 fi
 if [ "${_COLLECTOR_DAGGER_RECORDING:-0}" = "1" ]; then
     RECORDER_PREFIX=(bash "${SCRIPT_DIR}/dagger/run_recorder_isolated.sh")

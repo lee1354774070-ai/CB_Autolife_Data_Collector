@@ -126,15 +126,6 @@ def _decode_metadata(raw: bytes) -> tuple[int, ...] | None:
     return struct.unpack(SHM_METADATA_FORMAT, raw[:METADATA_SIZE])
 
 
-def read_shm_metadata(spec: CameraSpec) -> tuple[int, ...] | None:
-    try:
-        with open(spec.meta_path, "rb") as stream:
-            raw = stream.read(SHM2_METADATA_READ_SIZE)
-        return _decode_metadata(raw)
-    except (FileNotFoundError, OSError, struct.error):
-        return None
-
-
 def _frame_extent(metadata: tuple[int, ...] | None) -> tuple[int, int] | None:
     if metadata is None or len(metadata) not in (6, 9):
         return None
@@ -150,45 +141,6 @@ def _frame_extent(metadata: tuple[int, ...] | None) -> tuple[int, int] | None:
     if expected_size <= 0 or buffer_size < expected_size:
         return None
     return data_offset, expected_size
-
-
-def read_shm_frame(
-    spec: CameraSpec,
-    metadata: tuple[int, ...] | None = None,
-) -> ShmFrame | None:
-    """Read one internally consistent metadata/image pair.
-
-    Metadata and image bytes are separate files, so a producer can update the
-    pair between our reads.  Reading metadata again after the image catches
-    that race and prevents a frame from being built from mixed generations.
-    """
-
-    first = metadata if metadata is not None else read_shm_metadata(spec)
-    extent = _frame_extent(first)
-    if extent is None:
-        return None
-    data_offset, expected_size = extent
-    try:
-        with open(spec.buffer_path, "rb") as stream:
-            # Validate before allocating: a torn/corrupt header must not ask
-            # Python for a multi-gigabyte buffer or read outside the SHM file.
-            if expected_size > os.fstat(stream.fileno()).st_size - data_offset:
-                return None
-            stream.seek(data_offset)
-            data = stream.read(expected_size)
-            if first[4] == PIXEL_FORMAT_MJPEG:
-                if os.pread(stream.fileno(), expected_size, data_offset) != data:
-                    return None
-    except (FileNotFoundError, OSError):
-        return None
-    if len(data) != expected_size:
-        return None
-
-    second = read_shm_metadata(spec)
-    if second != first:
-        return None
-    timestamp_ns, width, height, channels, pixel_format = first[:5]
-    return ShmFrame(timestamp_ns, width, height, channels, pixel_format, expected_size, data)
 
 
 class _ReadOnlyRegion:
@@ -242,8 +194,8 @@ class ShmCameraReader:
     call, without restarting a producer or returning stale cached pixels.
 
     ``pread`` is intentional: unlike an mmap access, it cannot SIGBUS the
-    process if a producer truncates its file during restart. Like the legacy
-    functions, this depends on the producer's publication protocol: metadata
+    process if a producer truncates its file during restart. Frame consistency
+    still depends on the producer's publication protocol: metadata
     equality alone cannot detect bytes overwritten in an active slot *before*
     the producer publishes its next generation. MJPEG bytes are copied twice
     and must agree too. This reduces that race; it is not a producer lock or
@@ -323,6 +275,18 @@ class ShmCameraReader:
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         self.close()
+
+
+def read_shm_metadata(spec: CameraSpec) -> tuple[int, ...] | None:
+    """Read metadata once without retaining a descriptor between calls."""
+    with ShmCameraReader(spec) as reader:
+        return reader.read_metadata()
+
+
+def read_shm_frame(spec: CameraSpec, metadata: tuple[int, ...] | None = None) -> ShmFrame | None:
+    """Read one frame with the same generation and file checks as continuous capture."""
+    with ShmCameraReader(spec) as reader:
+        return reader.read_frame(metadata)
 
 
 def frame_to_hwc(frame: ShmFrame, is_depth: bool, *, rgb: bool = False) -> np.ndarray:
