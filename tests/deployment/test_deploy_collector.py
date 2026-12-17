@@ -109,7 +109,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_s2_install_upgrade_and_rejection_of_unknown_models(self):
         self.req['model'] = 's2'
-        self.apply()
+        with patch.object(target.wrists, "preview") as probe:
+            self.apply()
+            probe.assert_not_called()
         self.assertEqual(target.site(self.config)[0]['ROBOT_TYPE'], 'autolife_s2')
         upgrade = dict(self.req, mode='upgrade', sha=self.commit('upgrade'))
         self.apply(upgrade)
@@ -683,7 +685,59 @@ if action == 'create' and '--recovery-for' in args:
                     self.fail('checkout must not activate')
         self.assertEqual(self.config.read_text(),'# operator changed before activation\n')
 
+    def wrist_release(self):
+        helper = Path(target.wrists.__file__)
+        (self.src/'scripts'/helper.name).write_bytes(helper.read_bytes())
+        self.sha = self.req['sha'] = self.commit('wrist support')
+        return dict(action='install', layout='rewired', hubs=['8','7'], serials=['LEFT','RIGHT'], digest='a'*64)
+
+    def test_wrist_setup_requires_matching_release_and_explicit_consent(self):
+        old = self.sha
+        info = self.wrist_release()
+        with patch.object(wizard, 'ROOT', self.src), redirect_stdout(io.StringIO()), \
+             patch('builtins.input', side_effect=['', 'yes']) as prompt:
+            for preview in (None, dict(action='unverified', reason='missing'), dict(info,action='ready')):
+                self.assertFalse(wizard.review_wrists(preview, self.sha))
+            self.assertFalse(wizard.review_wrists(info, old))
+            prompt.assert_not_called()
+            self.assertFalse(wizard.review_wrists(info, self.sha))
+            self.assertTrue(wizard.review_wrists(info, self.sha))
+        with patch.object(target.wrists, 'preview', return_value=info), patch.object(target, 'configure_wrists') as configure:
+            self.apply(dict(self.req,apply_wrist=False))
+            configure.assert_not_called()
+            self.apply(dict(self.req,mode='upgrade',apply_wrist=True))
+            configure.assert_called_once()
+            self.assertEqual(configure.call_args.args[0]['wrist'], info)
+
+    def test_wrist_recheck_after_password_and_pinned_helper(self):
+        info = self.wrist_release()
+        with patch.object(target.wrists, 'preview', return_value=info):
+            state = target.plan(self.req)
+            self.apply()
+        # A local file on the robot is never executed with sudo.
+        (self.dest/'scripts/hand_sensor_ports.py').write_text('not the helper')
+        with patch.object(target.wrists, 'preview', return_value=info) as probe, \
+             patch.object(target, 'git', return_value=Path(target.wrists.__file__).read_text().rstrip()) as git, \
+             patch.object(target.subprocess, 'run') as run:
+            target.configure_wrists(state, (self.data,))
+            self.assertEqual(run.call_args_list[0].args[0], ['sudo', '-v'])
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:6], ['sudo', '-n', '--', '/usr/bin/python3', '-IBS', '-c'])
+            self.assertEqual(cmd[6], Path(target.wrists.__file__).read_text())
+            self.assertEqual(cmd[7:], ['--install','LEFT','RIGHT','--review',info['digest']])
+            run.reset_mock()
+            probe.return_value = dict(info, serials=['RIGHT','LEFT'])
+            with self.assertRaisesRegex(ValueError, 'topology changed'):
+                target.configure_wrists(state, (self.data,))
+            run.assert_called_once_with(['sudo', '-v'], check=True)
+            run.reset_mock()
+            git.return_value = 'edited'
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                target.configure_wrists(state, (self.data,))
+            run.assert_not_called()
+
     def test_core_wizard_against_isolated_target(self):
+        wrist = self.wrist_release()
         key = self.root/'ephemeral'
         command('ssh-keygen','-q','-t','ed25519','-N','','-f',key)
         sessions, prompts = [], []
@@ -710,6 +764,7 @@ if action == 'create' and '--recovery-for' in args:
                     target.enroll(self.home,payload['pub'])
             else:
                 self.assertEqual(stage,'apply')
+                self.assertEqual(payload['apply_wrist'], len(sessions) == 1)
                 target.apply_release(payload,payload['approved'],stream)
         def answers(prompt):
             prompts.append(prompt)
@@ -719,6 +774,7 @@ if action == 'create' and '--recovery-for' in args:
             if 'Existing deployment' in prompt: return 'main'
             if 'Upgrade branch:' in prompt: self.fail('branch choice was already made')
             if 'Desired recording directory' in prompt: return str(self.home/'cancelled new') if len(sessions) == 3 else ''
+            if 'Wiring verified' in prompt: return 'yes' if len(sessions) != 2 else ''
             if 'Is this the target robot?' in prompt: return {1:'', 2:'YES', 3:'exit'}[len(sessions)]
             return ''
         @contextmanager
@@ -726,6 +782,7 @@ if action == 'create' and '--recovery-for' in args:
             sessions.append((conn.user, conn.host, conn.port))
             yield conn
         with patch.object(wizard,'ROOT',self.src), patch.object(wizard.Connection,'login',login), \
+             patch.object(target.wrists,'preview',return_value=wrist), patch.object(target,'configure_wrists') as configure, \
              patch.object(wizard.Connection,'worker',transport), patch.object(wizard.Connection,'prove_key',side_effect=[False,True,True]) as proof, \
              patch('builtins.input',side_effect=answers), patch.object(sys.stdin,'isatty',return_value=True), \
              redirect_stdout(io.StringIO()) as log:
@@ -738,6 +795,9 @@ if action == 'create' and '--recovery-for' in args:
             self.assertFalse((self.home/'cancelled new').exists())
             self.assertEqual(self.config.read_bytes(), original)
             self.assertEqual(proof.call_count,3)  # Fresh verification after enrollment; no re-enrollment on upgrade.
+            configure.assert_called_once()  # Neither a skip nor a cancelled confirmation writes rules.
+        self.assertEqual(log.getvalue().count('S3 wrist aliases verified'), 1)
+        self.assertEqual(log.getvalue().count('S3 wrist aliases NOT VERIFIED'), 1)
         self.assertEqual(len((self.home/'.ssh/authorized_keys').read_text().splitlines()),1)
         self.assertEqual(target.checkout(self.dest)['sha'], self.sha)
         self.assertEqual(sessions,[('demo','example.invalid','2222')]*3)

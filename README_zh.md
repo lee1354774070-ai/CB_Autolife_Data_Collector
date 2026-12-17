@@ -23,6 +23,7 @@ python3 scripts/deploy_collector.py --shell
 | `(keep/main/other/exit) [keep]` | 显式指定 `--mode upgrade` 时，回车升级当前分支。 |
 | `(backup/cancel) [cancel]` | 仅当新版也要改同一个普通文件时出现：`backup` 在机器人上保留现场副本并使用新版，回车取消。无关修改和备份原样保留。 |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | 回车选推荐路径；输入 `keep` 沿用现有位置，或输入机器人上的绝对路径。旧数据不会搬迁。 |
+| `S3 wrist USB` | 安装和升级自动识别[新旧两种 S3 接线](docs/NEW_ROBOT_DEPLOYMENT_zh.md#wrist-ports)。映射正常无需操作。若询问是否补规则，确认机器人空闲、左右接线和序列号无误才填 `yes`；回车跳过。 |
 | `(yes/edit/exit) [yes]` | 核对主机名、机身编号与数据盘；回车确认，`edit` 修改，`exit` 退出。 |
 
 `COLLECTOR DEPLOYMENT SUCCESSFUL` 表示软件部署与合成数据读写通过；出现 `COLLECTOR DEPLOYMENT FAILED` 时先看 `Step` 和 `Reason`。首次投入使用前请按教程静止实录。[新机、原厂 Docker 镜像、升级、换电脑及部署后验收](docs/NEW_ROBOT_DEPLOYMENT_zh.md)。
@@ -37,7 +38,7 @@ python3 scripts/deploy_collector.py --shell
 | `WITH_DEPTH` | `0` 录头部及双手三路 RGB；`1` 再录头部深度。 |
 | `WITH_HEAD`、`WITH_UPPER_WAIST`、`WITH_WAIST` | 基础为 14 维手臂和 2 维夹爪；可加头部 3 维、上腰 2 维或完整腿腰 4 维。两个腰部开关互斥。 |
 | `WITH_EEF_STATE`、`WITH_EEF_ACTION` | 分别追加双手实测位姿和目标位姿；后续要自由组合导出，采集时两项都设 `1`。 |
-| `WITH_FORCE`、`WITH_TACTILE` | 有相应硬件时分别开启六维力和触觉数据。`TACTILE_EVENT_THRESHOLD_N` 标记接触事件，不限制夹爪力度。 |
+| `WITH_FORCE`、`WITH_TACTILE` | 有相应硬件时分别开启六维力和触觉数据。[S3 更改接线后检查腕部串口](docs/NEW_ROBOT_DEPLOYMENT_zh.md#wrist-ports)。`TACTILE_EVENT_THRESHOLD_N` 标记接触事件，不限制夹爪力度。 |
 | `ACTION_MODE` | 原厂遥操作通常用 `status_target`；DAgger 用 `joint`。 |
 | `COLLECT_FPS`、`SYNC_REFERENCE_CAMERA`、`MAX_SYNC_DELTA_SEC` | 常用 `30` 帧/秒、`hand_left` 和 `0.03` 秒。若经常超差，先检查相机数据流。 |
 | `ALLOW_JPEG_FRAME_FILL` | 默认 `0`（严格）。设为 `1` 可用过去真帧补相机缺口，参考路也可补；每路最多连续 3 帧，且不超过 100 ms。[使用说明](docs/COLLECTOR_USAGE_zh.md)。 |

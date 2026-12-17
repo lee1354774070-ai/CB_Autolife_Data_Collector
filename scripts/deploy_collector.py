@@ -31,7 +31,8 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).with_name("_deploy_target.py")
 WORKER_MODULES = (ROOT / "recording_paths.py", *(WORKER.with_name(name + ".py") for name in
-                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site", "deploy_worktree", "deploy_sdk", "deploy_host")))
+                  ("deploy_env_state", "deploy_git", "deploy_gpu", "deploy_site", "deploy_worktree", "deploy_sdk",
+                   "deploy_host", "hand_sensor_ports")))
 TELEOP_PROBE = WORKER.with_name("check_teleop.py")
 
 
@@ -481,9 +482,36 @@ def settings(conn, req, host, advanced):
     req.update(select_storage(conn, req, host))
 
 
+def review_wrists(info, sha):
+    if not info:
+        return False
+    action = info["action"]
+    if action == "unverified":
+        print(f"S3 wrist USB: NOT VERIFIED ({info['reason']}). No rules will change. "
+              "Check wiring before using force or tactile recording.")
+        return False
+    left, right = info["hubs"]
+    left_serial, right_serial = info["serials"]
+    print(f"S3 wrist USB: {info['layout']} | left hub {left}, force {left_serial} | right hub {right}, force {right_serial}")
+    if action == "ready":
+        print("All six sensor ports match. No rules will change.")
+        return False
+    # Branch selection can deploy a release older than this wizard.
+    helper = "scripts/hand_sensor_ports.py"
+    blob = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{helper}"], capture_output=True)
+    if blob.returncode or blob.stdout != (ROOT / helper).read_bytes():
+        print("Selected release lacks a matching wrist helper. No rules will change; use a matching main checkout.")
+        return False
+    print(f"Proposed: {action} the persistent Collector wrist rule after software verification (sudo). "
+          "No factory edits or ARM restart. Check camera sides, tactile order and force serials against physical labels "
+          "or an independent inventory. Stop teleoperation, tasks and recording first.")
+    return choice("Wiring verified, robot idle and safe to apply this rule?", ("yes", "skip"), "skip") == "yes"
+
+
 def arguments(argv=None):
     p = argparse.ArgumentParser(description="Install, upgrade or reconnect in one workstation terminal.",
-                                epilog="SSH and, if host packages are needed, sudo may prompt in this terminal. Passwords are not stored.")
+                                epilog="Install and upgrade detect S3 wrist USB layouts. Host packages or an approved "
+                                       "wrist rule may prompt for sudo here. Passwords are not stored.")
     p.add_argument("--mode", choices=("install", "upgrade", "connect"),
                    help="Install, upgrade (keep or switch robot branch), or access only; default: detect")
     p.add_argument("--host", help="Robot IP address or DNS name; optionally [user@]host[:port]")
@@ -656,6 +684,7 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
                   "SITE: supported releases compare public conda-forge routes (fresh environments: upstream/Tsinghua) "
                   "and Torch routes (official/NJU) on the robot. Custom Conda channels and clones keep their site configuration."))
         print(f"After deployment: observe teleop inputs for {args.teleop_seconds or 5}s. No physical operation needed.")
+        apply_wrist = review_wrists(approved.get("wrist"), sha)
         answer = confirm_target(conn, who, settings_editable=True)
         if answer == "yes":
             break
@@ -672,7 +701,7 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
     progress.step = "Transfer, install and verify the release"
     print("Transferring committed release and checking environment ...", flush=True)
     with bundle.open("rb") as stream:
-        conn.worker("apply", dict(req, approved=approved), stream=stream)
+        conn.worker("apply", dict(req, approved=approved, apply_wrist=apply_wrist), stream=stream)
     # The activated release has already been verified. A passive check or
     # optional shell failure must not turn that result into a deployment failure.
     progress.operation, progress.step = "TELEOP CHECK", "Observe teleop inputs"
@@ -685,8 +714,16 @@ def install_or_upgrade(conn, req, who, tmp, args, progress):
             conn.worker("cameras", req)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"Live RGB cameras: NOT VERIFIED ({exc}). Deployment remains installed.")
-    banner("COLLECTOR DEPLOYMENT SUCCESSFUL", f"Robot: {who['host']} (ID {who['robot_id']})",
-           f"Robot branch: {branch or '(detached)'}", f"Verified release: {sha}", f"Checkout: {approved['dest']}")
+    details = [f"Robot: {who['host']} (ID {who['robot_id']})",
+               f"Robot branch: {branch or '(detached)'}", f"Verified release: {sha}", f"Checkout: {approved['dest']}"]
+    if wrist := approved.get("wrist"):
+        if apply_wrist:
+            details.append("S3 wrist aliases verified. Check live force and tactile streams separately.")
+        elif wrist["action"] == "ready":
+            details.append("S3 wrist aliases matched at inspection. Check live force and tactile streams separately.")
+        else:
+            details.append("S3 wrist aliases NOT VERIFIED. No rules changed; check before recording hand sensors.")
+    banner("COLLECTOR DEPLOYMENT SUCCESSFUL", *details)
     return "yes"
 
 
@@ -759,7 +796,7 @@ def main(argv=None, *, progress=None):
         else:
             print("OFFLINE PLAN ONLY: SSH -> identity and branch"
                   " -> review and confirm any missing host prerequisites on a fresh factory-container robot"
-                  " -> choose recording directory and verify settings -> confirm"
+                  " -> choose recording directory and verify settings -> review S3 wrist USB mapping -> confirm"
                   " -> verify key -> stage code and any required private environment -> synthetic checks"
                   " -> activate -> passive teleop and applicable camera checks. connect = access only. No SSH or writes.")
         return

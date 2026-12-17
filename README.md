@@ -23,6 +23,7 @@ Already have a checkout? Run `git pull --ff-only` in it before launching the wiz
 | `(keep/main/other/exit) [keep]` | With `--mode upgrade`, Enter upgrades the current branch. |
 | `(backup/cancel) [cancel]` | Only for an overlapping unstaged edit: `backup` saves the local file on the robot and installs the release copy. Unrelated edits and backups stay in place. |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | Enter accepts the recommendation. Type `keep` for the current path, or an absolute robot directory. Changing it does not move old data. |
+| `S3 wrist USB` | Install and upgrade detect both [S3 layouts](docs/NEW_ROBOT_DEPLOYMENT.md#wrist-ports). Matching ports need no input. If prompted, answer `yes` only after checking left/right wiring and serials with the robot idle. Enter skips the rule. |
 | `(yes/edit/exit) [yes]` | Check the hostname, robot ID and storage. Enter confirms; `edit` revises the plan. |
 
 `COLLECTOR DEPLOYMENT SUCCESSFUL` confirms software installation and synthetic data readback. For `COLLECTOR DEPLOYMENT FAILED`, read `Step` and `Reason` before retrying. [New robot, factory SDK in Docker, upgrades, SSH access and stationary recording checks](docs/NEW_ROBOT_DEPLOYMENT.md).
@@ -37,7 +38,7 @@ Already have a checkout? Run `git pull --ff-only` in it before launching the wiz
 | `WITH_DEPTH` | `0`: head and both hand RGB cameras. `1`: also record head depth. |
 | `WITH_HEAD`, `WITH_UPPER_WAIST`, `WITH_WAIST` | The base vector has 14 arm joints and 2 grippers. Add head (3), upper waist (2) or full leg/waist (4). The two waist options are mutually exclusive. |
 | `WITH_EEF_STATE`, `WITH_EEF_ACTION` | Set either to `1` to append measured or target poses for both hands. Set both for later joint/EEF exports. |
-| `WITH_FORCE`, `WITH_TACTILE` | Enable force/torque or tactile observations on equipped robots. `TACTILE_EVENT_THRESHOLD_N` labels contact; it does not limit gripper force. |
+| `WITH_FORCE`, `WITH_TACTILE` | Enable force/torque or tactile observations on equipped robots. [Check S3 wrist ports after rewiring](docs/NEW_ROBOT_DEPLOYMENT.md#wrist-ports). `TACTILE_EVENT_THRESHOLD_N` labels contact; it does not limit gripper force. |
 | `ACTION_MODE` | Factory modes: `status_target`. DAgger: `joint`. |
 | `COLLECT_FPS`, `SYNC_REFERENCE_CAMERA`, `MAX_SYNC_DELTA_SEC` | Normally `30` FPS, `hand_left` and `0.03` s. Check the stream before increasing tolerance. |
 | `ALLOW_JPEG_FRAME_FILL` | Default `0` (strict). Set `1` to fill isolated camera gaps from past genuine images, including the reference. At most 3 consecutive rows per camera and 100 ms; see [recording](docs/COLLECTOR_USAGE.md). |

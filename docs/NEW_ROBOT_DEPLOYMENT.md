@@ -45,6 +45,7 @@ python3 scripts/deploy_collector.py --shell
 | Camera, ROS and Python | Normally leave the detected values. If asked for Conda, enter its robot-side executable path. For a helper Python, use the working factory interpreter or `-` to omit optional helpers. Use `--advanced` for a site-specific override. |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | Enter selects the recommended directory on the robot; `keep` retains the current path. Or type an absolute directory on a verified mounted data disk. `list` shows candidate mounts; `quit` cancels. Check the actual disk and free space. If missing, the chosen directory is created after approval. No existing data is moved. |
 | `Package access` | For online installs, check that downloads are permitted. An offline site needs all required packages in local caches. The fresh online conda-forge install chooses an eligible download route automatically. |
+| `S3 wrist USB` | Check the [wrist layout](#wrist-ports). If prompted, `yes` approves the sensor rule; Enter skips it. Still confirm the target below. |
 | `Is this the target robot? (yes/edit/exit) [yes]:` | Check hostname, ID, chassis, release, data path and interpreter. Enter or `yes` approves, `edit` revises the address/settings, `exit` cancels. |
 | Workstation key passphrase | When asked, follow local key policy. This passphrase is not the robot password. Keep the private key on this computer. |
 
@@ -129,6 +130,45 @@ test -x "$LEROBOT_PY" && test -w "$OUTPUT_BASE_DIR"
 export CYCLONEDDS_URI="${COLLECT_CYCLONEDDS_URI:-${CYCLONEDDS_URI:-}}"
 topic="/topic_arm_whole_body_and_gripper_current_joints_status_${ROS_DOMAIN_ID}_${ROBOT_ID}"
 timeout 10s ros2 topic echo "$topic" --once
+```
+
+<a id="wrist-ports"></a>
+### S3 wrist USB: original and rewired robots
+
+Use the usual `python3 scripts/deploy_collector.py --shell` on the **workstation**.
+For an existing robot choose `keep`, `main` or `other` to upgrade. No separate topology flag is needed.
+S2, SSH-only `connect`, `--dry-run` and `--check-teleop` do not configure these ports.
+
+| Preview | Wrist cameras (left / right) | Tactile pairs (left / right) | Force (left / right) |
+|---|---|---|---|
+| `original` | 6.3.1 / 6.4.1 | 6.3.2+6.3.3 / 6.4.2+6.4.3 | 6.3.4 / 6.4.4 |
+| `rewired` | 8.1 / 7.1 | 8.2+8.3 / 7.2+7.3 | 8.4 / 7.4 |
+
+- **All six sensor ports match**: proceed without changing rules.
+- **Proposed: install / refresh**: stop recording, teleoperation and control tasks. Verify camera sides, tactile connector order and both force serials against labels or a known-good inventory. Only then answer `yes` at `(yes/skip) [skip]`. Confirm the robot next. After software checks, enter the robot sudo password if asked. Enter at the wrist prompt skips the rule, not deployment.
+- **NOT VERIFIED**: do not rely on hand data. Check the USB connections, factory camera paths in `~/autolife_config_v3/media/sdk-source.json` and existing aliases. Do not guess sides from tty numbers. Partial or conflicting factory mappings are not overwritten. For a mismatched helper version, update both ends from the same release. Retry the upgrade after fixing the cause.
+
+The rule persists across reboots. No ARM restart is performed. If ARM still reports a closed publisher, arrange supervised maintenance with the site operator before a restart. A software receipt or matching port names do not verify live sensor samples.
+
+**Optional read-only check in the robot shell:**
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+/usr/bin/python3 -IB scripts/hand_sensor_ports.py
+```
+
+After six `OK` lines, check live streams in a new stationary session. Use **Enter**, wait 5–10 seconds, then **S**, wait for save and press **Q**. Check both hands for force and tactile data; this does not test contact response.
+
+```bash
+COLLECTOR_MODE=keyboard VR_CONTROL=0 WITH_FORCE=1 WITH_TACTILE=1 COLLECT_FPS=30 \
+TASK_TEXT="Stationary wrist check" bash start_lerobot_official_collect.sh "NOT_TRAINING_wrists_$(date +%Y%m%d_%H%M%S)"
+```
+
+**Before rewiring again**, stop recording, teleoperation and other tasks. During maintenance, remove only the Collector supplement, then verify the factory camera paths and repeat the upgrade. The original factory rules remain.
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+sudo /usr/bin/python3 -IB scripts/hand_sensor_ports.py --remove
 ```
 
 <a id="stationary"></a>

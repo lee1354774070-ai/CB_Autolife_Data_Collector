@@ -190,6 +190,8 @@ python3 scripts/setup_collector_env.py --help
 
 **电脑端部署向导**（`python3 scripts/deploy_collector.py --help`）有自己的参数；请勿将这些选项传给录制启动器。
 
+S3 安装和升级时自动[检查腕部 USB 接线](NEW_ROBOT_DEPLOYMENT_zh.md#wrist-ports)，无需另传拓扑参数。`(yes/skip) [skip]` 回车仅跳过补充规则。`connect` 和 `--check-teleop` 不配置串口。
+
 | 向导选项 | 默认或提示 | 功能 |
 |---|---|---|
 | `--check-teleop` | 关闭 | 已安装机器人单独只读检查遥操信号，不必真实操作，不安装、不登记密钥、不录制、不发送动作。 |

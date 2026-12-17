@@ -339,6 +339,18 @@ def wait_for_active_cameras(
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
         if recorder_pid is not None and not process_is_running(recorder_pid):
+            # Hand streams share the camera warmup deadline. Report their actual
+            # failure instead of sending the operator to troubleshoot cameras.
+            try:
+                with recorder_log.open("rb") as log:
+                    log.seek(max(0, log.seek(0, os.SEEK_END) - 4096))
+                    lines = log.read().decode(errors="replace").splitlines()
+                for line in reversed(lines):
+                    if line.startswith("RuntimeError: Required hand sensor"):
+                        raise RuntimeError(f"{line.removeprefix('RuntimeError: ')}. "
+                                           "On S3 check the ARM logs and run: python3 scripts/hand_sensor_ports.py")
+            except OSError:
+                pass
             raise RuntimeError("Recorder exited before camera initialization completed")
         cameras = read_camera_startup_log(recorder_log)
         if cameras:

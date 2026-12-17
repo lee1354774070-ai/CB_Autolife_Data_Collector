@@ -108,6 +108,16 @@ class CollectorControlTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'before camera initialization'):
                     wait_for_active_cameras(root, root / 'new.log', 1, 12345)
 
+    @patch('collector_control.process_is_running', return_value=False)
+    def test_sensor_failure_reports_stream_and_read_only_check(self, _running):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / '2.recorder.log'
+            log.write_text('x' * 5000 + '\nRuntimeError: Required hand sensor data unavailable: '
+                           'observation.tactile.right: publisher closed\n')
+            with self.assertRaisesRegex(RuntimeError, 'tactile.right: publisher closed.*hand_sensor_ports.py'):
+                wait_for_active_cameras(root, log, 1, 12345)
+
     def test_current_log_marks_camera_startup_ready(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

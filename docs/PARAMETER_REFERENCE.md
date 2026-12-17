@@ -190,6 +190,8 @@ The **workstation recording launcher** (`python3 scripts/start_collection.py --h
 
 The **workstation wizard** (`python3 scripts/deploy_collector.py --help`) uses its own options; none are recorder or launcher parameters.
 
+S3 installation and upgrade automatically [check wrist USB ports](NEW_ROBOT_DEPLOYMENT.md#wrist-ports). No topology option is required. At `(yes/skip) [skip]`, Enter skips only the supplemental rule. `connect` and `--check-teleop` do not configure ports.
+
 | Wizard option | Default or prompt | Meaning |
 |---|---|---|
 | `--check-teleop` | off | Standalone read-only input check; no installation, key enrollment, recording or motion. Does not require physical operation. |

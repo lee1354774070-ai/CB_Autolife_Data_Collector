@@ -26,6 +26,7 @@ if __package__:
     from . import deploy_gpu as gpu
     from . import deploy_worktree as worktree
     from . import deploy_host as host_setup
+    from . import hand_sensor_ports as wrists
     from .deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 else:
     from deploy_env_state import PROTECTED, can_resume, install_target, package_access, prefix_id, private_python, receipt
@@ -34,6 +35,7 @@ else:
     import deploy_gpu as gpu
     import deploy_worktree as worktree
     import deploy_host as host_setup
+    import hand_sensor_ports as wrists
     from deploy_site import FIELDS, RUNTIME, SETTINGS, site, site_guard
 
 
@@ -481,7 +483,7 @@ def plan(req):
                 f"GPU environment needs at least {gpu.GPU_SPACE_GIB} GiB free on the Conda disk; existing environment unchanged.")
     return dict(host=host["host"], user=host["user"], home=host["home"], dest=str(dest), old=old, release=release, package_access=access,
                 site_digest=host["site_digest"], conda=host["conda"], settings=values, sdk=use_sdk,
-                storage=disk, previous_data=previous,
+                storage=disk, previous_data=previous, wrist=wrists.preview(home) if req["model"] == "s3" else None,
                 resume_digest=hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest() if record else None,
                 runtime=runtime, changes=changes if host["site_digest"] else {}, environment=operation,
                 container_sdk=container_sdk, factory_layout=req.get("factory_layout") if container_sdk else None)
@@ -666,6 +668,24 @@ def check_cameras(req):
                    cwd=script.parents[1], check=True, timeout=30)
 
 
+def configure_wrists(state, roots):
+    """Run only the reviewed helper, not an editable script in the robot checkout."""
+    info = state["wrist"]
+    require(info and info["action"] in ("install", "refresh")
+            and state["settings"]["ROBOT_TYPE"] == "autolife_s3", "No applicable S3 wrist plan.")
+    source = getattr(wrists, "__source__", None) or Path(wrists.__file__).read_text()
+    committed = git(state["dest"], "show", state["release"]["sha"] + ":scripts/hand_sensor_ports.py")
+    require(committed == source.rstrip("\n"), "Wrist helper differs from the confirmed release. Use a matching checkout.")
+    idle(*roots)
+    # Authenticate before the last idle check. Never leave a password prompt
+    # between that check and the privileged helper's own topology verification.
+    subprocess.run(["sudo", "-v"], check=True)
+    idle(*roots)
+    require(wrists.preview(Path(state["home"])) == info, "Wrist topology changed; review a new plan.")
+    subprocess.run(["sudo", "-n", "--", "/usr/bin/python3", "-IBS", "-c", source, "--install",
+                    *info["serials"], "--review", info["digest"]], check=True)
+
+
 def apply_release(req, approved, stream):
     state = plan(req)
     require(state == approved, "Target changed since confirmation. Review a new plan.")
@@ -746,6 +766,12 @@ def apply_release(req, approved, stream):
                   "the working files also include those edits.", flush=True)
         print(f"VERIFIED {state['host']}  {dest}  {branch or '(detached)'}  {sha}\nSite: {settings}\nPython: {state['settings']['LEROBOT_PY']}\n"
               "Synthetic LeRobot round trip passed; this receipt does not verify physical teleoperation or motion.", flush=True)
+        if req.get("apply_wrist") is True:
+            try:
+                configure_wrists(state, roots)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                detail = f"command failed (exit {exc.returncode}); see above" if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+                raise ValueError(f"Software installed, but wrist setup failed: {detail}") from exc
 
 
 def main():

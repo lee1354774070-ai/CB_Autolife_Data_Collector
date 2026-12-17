@@ -45,6 +45,7 @@ python3 scripts/deploy_collector.py --shell
 | 相机、ROS 和 Python | 通常沿用探测结果。如果必须填 Conda，输入机器人上 conda 程序的绝对路径。辅助 Python 填可用的原厂解释器，或用 `-` 略过可选助手。特殊环境可用 `--advanced`。 |
 | `Desired recording directory [/home/ubuntu/collector_data]:` | 回车选机器人本地推荐目录，`keep` 保留当前目录。也可输入已确认挂载的数据盘绝对路径。`list` 列出可选挂载点，`quit` 取消。核对磁盘和余量；确认后才创建缺失目录，不迁移旧数据。 |
 | `Package access` | 联网部署确认允许下载；离线站点需事先备齐本地包。新建联网 conda-forge 环境时自动选下载源。 |
+| `S3 wrist USB` | 核对[腕部接线](#wrist-ports)。需要补规则时，`yes` 表示同意，回车跳过。下一步仍需确认目标机器人。 |
 | `Is this the target robot? (yes/edit/exit) [yes]:` | 核对主机名、编号、型号、版本、数据路径和解释器。回车或 `yes` 确认，`edit` 修改地址或设置，`exit` 取消。 |
 | 电脑端密钥口令 | 按现场策略填写；不是机器人登录密码。私钥只保留在电脑上。 |
 
@@ -129,6 +130,43 @@ test -x "$LEROBOT_PY" && test -w "$OUTPUT_BASE_DIR"
 export CYCLONEDDS_URI="${COLLECT_CYCLONEDDS_URI:-${CYCLONEDDS_URI:-}}"
 topic="/topic_arm_whole_body_and_gripper_current_joints_status_${ROS_DOMAIN_ID}_${ROBOT_ID}"
 timeout 10s ros2 topic echo "$topic" --once
+```
+
+<a id="wrist-ports"></a>
+### S3 新旧腕部 USB 接线
+
+在**电脑终端**照常运行 `python3 scripts/deploy_collector.py --shell`。已部署的机器人选择 `keep`、`main` 或 `other` 升级。无需填写拓扑参数。S2、仅连接 `connect`、`--dry-run` 和 `--check-teleop` 不配置腕部串口。
+
+| 预览结果 | 手腕相机（左 / 右） | 触觉（左 / 右） | 六维力（左 / 右） |
+|---|---|---|---|
+| `original` 原版 | 6.3.1 / 6.4.1 | 6.3.2+6.3.3 / 6.4.2+6.4.3 | 6.3.4 / 6.4.4 |
+| `rewired` 新版 | 8.1 / 7.1 | 8.2+8.3 / 7.2+7.3 | 8.4 / 7.4 |
+
+- **All six sensor ports match**：六个串口映射正确，无需操作。
+- **Proposed: install / refresh**：先停止采集、遥操和控制任务，核对左右相机画面、触觉接线顺序，并用实物标签或可信记录核对左右六维力序列号。确认无误才在 `(yes/skip) [skip]` 输入 `yes`，再确认目标机器人。软件验证后，若有提示，输入机器人 sudo 密码。腕部提示直接回车只跳过规则，不取消部署。
+- **NOT VERIFIED**：先不要依赖手部数据。检查接线、原厂 `~/autolife_config_v3/media/sdk-source.json` 中的相机路径和已有别名。不要按 tty 编号猜左右。原厂映射不完整或有冲突时不会覆盖。若提示工具版本不匹配，请用同一版本的电脑端和机器人端代码。排除问题后重新升级。
+
+补充规则重启后仍有效。向导不会重启 ARM。若 ARM 仍报告发布端关闭，请联系现场人员安排维护，在有人监护时再重启。软件部署通过、串口名称正确，都不能代替实时数据验收。
+
+**可选：在机器人终端只读复查**
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+/usr/bin/python3 -IB scripts/hand_sensor_ports.py
+```
+
+六行均为 `OK` 后，在新目录静止实录。按 **Enter** 开始，等待 5–10 秒，按 **S** 保存，收到保存回执后按 **Q**。核对左右六维力与触觉四路均有数据；静止测试不代表已验证实际接触响应。
+
+```bash
+COLLECTOR_MODE=keyboard VR_CONTROL=0 WITH_FORCE=1 WITH_TACTILE=1 COLLECT_FPS=30 \
+TASK_TEXT="Stationary wrist check" bash start_lerobot_official_collect.sh "NOT_TRAINING_wrists_$(date +%Y%m%d_%H%M%S)"
+```
+
+**再次换线前**，停止采集、遥操及其他任务，在维护窗口只撤回 Collector 补充规则。原厂规则会保留。换线后核对原厂相机路径，重新运行升级。
+
+```bash
+cd "$HOME/CB_Autolife_Data_Collector"
+sudo /usr/bin/python3 -IB scripts/hand_sensor_ports.py --remove
 ```
 
 <a id="stationary"></a>
