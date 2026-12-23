@@ -6,6 +6,9 @@ __pycache__/
 /libstrictjpeg.so
 /strict_jpeg_build.json
 
+# Local contributor instructions.
+/AGENTS.md
+
 # Local deployment backups and generated collection artifacts, never release sources.
 *.bak
 *.bak_*
