@@ -1,6 +1,6 @@
 # 云蝶 AutoLife 数据采集器
 
-[English](README.md) · [部署教程](docs/NEW_ROBOT_DEPLOYMENT_zh.md) · [采集教程](docs/COLLECTOR_USAGE_zh.md) · [全部参数](docs/PARAMETER_REFERENCE_zh.md)
+[English](README.md) · [366 后台上传](upload366/README.md) · [部署教程](docs/NEW_ROBOT_DEPLOYMENT_zh.md) · [采集教程](docs/COLLECTOR_USAGE_zh.md) · [全部参数](docs/PARAMETER_REFERENCE_zh.md)
 
 在 S2 或 S3 上采集 LeRobot v3 数据。先选要记录的关节、位姿和传感器，再选用键盘、原厂手柄或 DAgger 录制。
 

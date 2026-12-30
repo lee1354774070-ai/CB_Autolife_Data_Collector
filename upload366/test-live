@@ -1,0 +1,469 @@
+#!/usr/bin/env -S python3 -IBu
+"""366 pilot. One new test directory. No control publisher or collector changes."""
+import argparse,base64,ctypes,ctypes.util,fcntl,hashlib,io,json,logging,math,os,re,runpy,signal,socket,stat,subprocess,sys,tarfile,time
+from pathlib import Path
+from collections import defaultdict
+if not __debug__:raise SystemExit('run without -O')
+HERE=Path(__file__).resolve().parent
+ROOT=Path.home()/'collector_data'
+WORK=HERE/'.raw-upload/366/pilot-1'
+CAP=1_000_000
+BLOCK=4*1024**2
+ID='cbcba5cc142dc6d2475abe29d5f13b091a484049c09c35c8e1daf61f1bd62c4e'
+CLOCK=time.monotonic
+crc=ctypes.CDLL(ctypes.util.find_library('lzma') or 'liblzma.so.5').lzma_crc64
+crc.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_uint64]
+crc.restype=ctypes.c_uint64
+class Reject(Exception):pass
+class Paused(Exception):pass
+def stop_check(job):
+    check(not (job/'STOP').exists(),'已按请求停止上传，原采集继续。')
+
+def check(cond,msg):
+    if not cond:raise Reject(msg)
+def read(path):return json.loads(path.read_bytes())
+def write(path,obj):
+    tmp=path.with_name(path.name+'.tmp')
+    with tmp.open('w') as f:
+        json.dump(obj,f);f.flush();os.fsync(f.fileno())
+    tmp.replace(path)
+def stamp(f):
+    s=f.lstat()
+    check(stat.S_ISREG(s.st_mode),'拒绝非普通文件')
+    return s.st_size,s.st_mtime_ns
+def safe_name(name):
+    return bool(re.fullmatch(r'test(?:_[A-Za-z0-9_-]{1,75})?',name))
+def check_paths(root,f):
+    check(not root.is_symlink() and f.is_relative_to(root),'目录越界')
+    for p in f.relative_to(root).parts:
+        check(not p.startswith('.') and p not in ('','..'),'非公开采集文件')
+        root=root/p
+        check(not root.is_symlink(),'禁止链接')
+def select(d,i):
+    ds=d/'dataset'
+    g=[ds/'data/chunk-000'/('file-%03d.parquet'%i)]
+    g += [ds/'videos'/('observation.images.'+cam)/'chunk-000'/('file-%03d.mp4'%i)
+          for cam in ('hand_left','hand_right','rgbd_head_color','rgbd_head_depth')]
+    g += [ds/'first_frame'/(a+'_frame')/('%s_episode_%05d.png'%(a,i)) for a in ('head','left','right')]
+    for f in g:
+        check_paths(d,f)
+        check(stamp(f)[0]>0,'保存的分集文件不完整')
+    return sorted(g)
+def snapshot(d):
+    res={}
+    for f in sorted((d/'dataset').rglob('*')):
+        rel=f.relative_to(d)
+        if any(v.startswith('.') for v in rel.parts):continue
+        check_paths(d,f)
+        if f.is_dir():continue
+        check(rel.parts[1] in ('annotations','first_frame','meta','videos','data','sync_log.jsonl'),'出现未识别文件，暂停发布')
+        res[f]=stamp(f)
+    return res
+def records(log):
+    with log.open('rb') as fp:
+        for line in fp:
+            if line.strip():yield json.loads(line)
+def closed(d):
+    log=d/'dataset/sync_log.jsonl'
+    if not log.is_file():return False
+    check_paths(d,log)
+    with log.open('rb') as fp:
+        fp.seek(max(0,fp.seek(0,2)-16384))
+        lines=fp.read().splitlines()
+    for line in reversed(lines):
+        try:x=json.loads(line)
+        except ValueError:continue
+        if x.get('event') in ('episode_started','frame'):return False
+        if x.get('event')=='quit_requested' and x.get('reason')=='command:quit':return x['wall_time']
+    return False
+def confirmed(d,i):
+    ds=d/'dataset'
+    meta=ds/'meta/info.json'
+    check_paths(d,meta)
+    if not meta.is_file() or (ds/'.collector-commit.json').exists():return False
+    if read(meta)['total_episodes']<=i:return False
+    log=ds/'sync_log.jsonl'
+    check_paths(d,log)
+    if not log.is_file():return False
+    for f in (ds/'annotations/background').glob('*.json'):
+        check_paths(d,f)
+        rec=read(f)
+        if rec.get('episode_index')==i and rec.get('success') is True and rec.get('frames',0)>0:
+            with log.open('rb') as fp:
+                for row in fp:
+                    if b'episode_saved' not in row or not row.endswith(b'\n'):continue
+                    x=json.loads(row)
+                    if x.get('event')=='episode_saved' and x.get('episode_index')==i and x.get('job_id')==rec.get('job_id') and x.get('success') is True:
+                        return True
+            return False
+    return False
+def final_check(d,inspect):
+    quit_time=closed(d)
+    check(quit_time,'未看到 Q 正常退出')
+    seal=d/'dataset/meta/collection_seal.json'
+    check_paths(d,seal)
+    check(seal.is_file(),'未封口，保留已传分片，不合并。下次先按 F，等封口成功后再按 Q')
+    rec=inspect(d);s=read(seal)
+    check(0<rec['n']==s['total_episodes'] and rec['n']<=100 and 0<s['wall_time']<=quit_time,'封口数量或时间异常')
+    saved={}
+    for x in records(d/'dataset/sync_log.jsonl'):
+        if x['event']=='episode_saved':
+            check(x.get('success',True) and x['episode_index'] not in saved,'落盘回执异常')
+            saved[x['episode_index']]=x['frames']
+    check(sorted(saved)==list(range(rec['n'])) and sum(saved.values())==rec['frames'],'实际保存条数或帧数不符')
+    return rec
+def event(job,what,**kw):
+    with (job/'events.jsonl').open('a') as fp:
+        print(json.dumps(dict(t=time.time(),event=what,**kw)),file=fp)
+class Stream(io.BytesIO):
+    def __init__(self,data,owner):
+        super().__init__(data);self.o=owner;self.interrupt=None
+    def read(self,n=-1):
+        if self.interrupt is not None:raise self.interrupt
+        try:self.o.guard()
+        except (Paused,Reject) as exc:
+            # COS wraps reader exceptions as CosClientError. Keep only the
+            # specific local control signal, never mask unrelated failures.
+            self.interrupt=exc
+            raise
+        if not self.o.fast:
+            delay=self.o.next_send-CLOCK()
+            if delay>0:time.sleep(delay)
+            n=min(16384,n) if n>=0 else 16384
+        data=super().read(n)
+        if not self.o.fast:self.o.next_send=max(self.o.next_send,CLOCK())+len(data)/CAP
+        return data
+class Batch:
+    def __init__(self,d,job,u):
+        self.d=d;self.job=job;self.u=u
+        self.c=u['connect'].__globals__['c']
+        self.bucket=u['BUCKET']
+        self.key='ZJZ/robots/366/raw_data/_checks/NOT_FOR_TRAINING/'+d.name+'/dataset.tar'
+        self.receipt=self.key[:-3]+'json'
+        self.common=dict(Bucket=self.bucket,Key=self.key)
+        self.state=job/'upload.json'
+        self.next_send=0;self.fast=False;self.checked_at=0
+        self.i=0;self.sha=hashlib.sha256();self.crc=0;self.size=0
+        self.done={};self.covered={};self.parts=[];self.buf=bytearray()
+        self.sent=0;self.reused=0;self.started=False
+    def guard(self):
+        if CLOCK()<self.checked_at:return
+        self.checked_at=CLOCK()+.15
+        stop_check(self.job)
+        if not self.fast and (self.job/'HOLD').exists() and not closed(self.d):raise Paused()
+        if not self.fast and CLOCK()>getattr(self,'exitcheck',0):
+            self.exitcheck=CLOCK()+1.0
+            if closed(self.d) and (self.d/'dataset/meta/collection_seal.json').is_file():
+                final_check(self.d,self.u['inspect'])
+                self.fast=True
+                print('[上传] 封口及退出已确认，正在解除限速。')
+    def inventory(self):
+        reply=self.c.list_parts(**self.args)
+        check(str(reply.get('IsTruncated','false')).lower()=='false','试采分片超过单页限制，停止')
+        return {int(row['PartNumber']):(int(row['Size']),row['ETag'].strip('"')) for row in reply.get('Part',[])}
+    def head(self,key):return self.u['head'](key)
+    def begin(self):
+        self.guard()
+        check(not self.head(self.key) and not self.head(self.receipt),'云端已有同名测试包，拒绝覆盖')
+        if not self.state.exists():
+            uid=self.c.create_multipart_upload(**self.common)['UploadId']
+            write(self.state,dict(key=self.key,uid=uid))
+        st=read(self.state)
+        check(st['key']==self.key,'分片归属异常')
+        self.args=dict(**self.common,UploadId=st['uid'])
+        self.done=self.inventory();self.started=True
+    def part(self,data):
+        if not self.started:self.begin()
+        self.guard()
+        j=len(self.parts)+1
+        check(j<=950,'超出试采范围')
+        md=hashlib.md5(data); tag=md.hexdigest()
+        if self.done.get(j)==(len(data),tag):
+            self.reused+=1
+        else:
+            if not self.sent:print('[上传] 开始传输已落盘文件', '收尾模式' if self.fast else '限速 1 MB/s，可继续采下一条',flush=True)
+            event(self.job,'start',part=j,fast=self.fast)
+            body=Stream(data,self)
+            success=False
+            try:
+                try:
+                    resp=self.c.upload_part(**self.args,PartNumber=j,Body=body,ContentMD5=base64.b64encode(md.digest()).decode())
+                except Exception as err:
+                    if body.interrupt is not None and body.interrupt is not err:
+                        raise body.interrupt from err
+                    raise
+                check(resp['ETag'].strip('"')==tag,'分片 ETag 不匹配')
+                self.sent+=len(data)
+                success=True
+            finally:event(self.job,'end',part=j,fast=self.fast,confirmed=success)
+        self.sha.update(data);self.crc=crc(data,len(data),self.crc);self.size+=len(data)
+        self.parts.append((len(data),tag))
+        progress(self.job,'退出后收尾' if self.fast else '限速上传',self.size)
+        if j%5==0:print('[上传] 已核对 %.1f MB'%(self.size/1e6),flush=True)
+    def feed(self,data):
+        self.buf.extend(data)
+        while len(self.buf)>=BLOCK:
+            self.part(bytes(self.buf[:BLOCK]))
+            del self.buf[:BLOCK]
+    def add(self,f):
+        check_paths(self.d,f)
+        check(f not in self.covered,'归档成员重复')
+        size,mt=stamp(f);h=tarfile.TarInfo('NOT_FOR_TRAINING/'+self.d.name+'/'+f.relative_to(self.d).as_posix())
+        h.size=size;h.mtime=mt//10**9;h.mode=0o600
+        self.feed(h.tobuf(format=tarfile.GNU_FORMAT))
+        with f.open('rb') as fp:
+            left=size
+            while left:
+                self.guard()
+                chunk=fp.read(min(262144,left));check(chunk,'读取不完整')
+                self.feed(chunk);left-=len(chunk)
+        check(stamp(f)==(size,mt),'读取时文件发生变化')
+        self.covered[f]=(size,mt)
+        self.feed(bytes(-size%512))
+    def stage(self):
+        print('[上传] 第 %d 条已落盘，开始预传'%(self.i+1),flush=True)
+        for f in select(self.d,self.i):self.add(f)
+        self.i+=1
+    def verify(self,result):
+        h=self.head(self.key)
+        check(h and result['key']==self.key and int(h['Content-Length'])==result['size'] and int(h['x-cos-hash-crc64ecma'])==result['crc'],'归档大小或 CRC64 校验失败')
+        if not self.head(self.receipt):
+            self.c.put_object(Bucket=self.bucket,Key=self.receipt,Body=json.dumps(result).encode(),EnableMD5=True)
+        stream=self.c.get_object(Bucket=self.bucket,Key=self.receipt)['Body'].get_raw_stream()
+        try:check(json.loads(stream.read(16384))==result,'回执核对失败')
+        finally:stream.close()
+        write(self.job/'verified.json',result)
+        print('[上传] 校验通过，%d 条，%d 帧，%.1f MB。现在可以关终端。'%(result['n'],result['frames'],result['size']/1e6),flush=True)
+    def finish(self):
+        rec=final_check(self.d,self.u['inspect'])
+        before=snapshot(self.d)
+        fingerprint=hashlib.sha256(json.dumps([(str(f.relative_to(self.d)),v) for f,v in before.items()]).encode()).hexdigest()
+        expected=self.job/'expected.json'
+        if self.head(self.key):
+            check(expected.is_file(),'已有归档但缺少本地交接记录，不覆盖')
+            result=read(expected)
+            check(result['inventory']==fingerprint,'已完成测试目录发生变化，拒绝重复上传')
+            print('[上传] 复用同名归档，无需重传')
+            return self.verify(result)
+        self.fast=True
+        progress(self.job,'退出后收尾')
+        print('[上传] 已确认封口及 Q 退出，解除 1 MB/s 限速，单路收尾',flush=True)
+        while self.i<rec['n']:self.stage()
+        check(self.i==rec['n'],'分集数量变化')
+        for f in before:
+            if f not in self.covered:self.add(f)
+        self.feed(bytes(1024))
+        if self.buf:self.part(bytes(self.buf));self.buf.clear()
+        check(len(self.parts)>0 and self.inventory()==dict(enumerate(self.parts,1)),'远端分片不匹配')
+        check(before==self.covered==snapshot(self.d) and final_check(self.d,self.u['inspect'])==rec,'数据源已变化，不合并')
+        check(not self.head(self.key) and not self.head(self.receipt),'同名对象冲突')
+        result=dict(test_only=True,key=self.key,n=rec['n'],frames=rec['frames'],crc=self.crc,sha256=self.sha.hexdigest(),size=self.size,inventory=fingerprint)
+        write(expected,result);self.guard()
+        self.c.complete_multipart_upload(**self.args,MultipartUpload={'Part':[dict(PartNumber=i,ETag='"'+tag+'"') for i,(_,tag) in enumerate(self.parts,1)]})
+        self.verify(result)
+def monitor(job):
+    import rclpy
+    from std_msgs.msg import ByteMultiArray
+    from rclpy.qos import qos_profile_sensor_data
+    rclpy.init(args=[])
+    node=rclpy.create_node('test_live_arrivals_366',enable_rosout=False,start_parameter_services=False)
+    with (job/'vr.jsonl').open('a') as out:
+        last=0;cnt=0;last_flush=0;parent=os.getppid()
+        def arrive(_):
+            nonlocal last,cnt
+            now=CLOCK()
+            if last:print(json.dumps([time.time(),round((now-last)*1000,3)]),file=out)
+            cnt+=1;last=now
+        sub=node.create_subscription(ByteMultiArray,'/control_v3_snapshot_0_366',arrive,qos_profile_sensor_data,raw=True)
+        while rclpy.ok() and os.getppid()==parent:
+            rclpy.spin_once(node,timeout_sec=.2)
+            if CLOCK()-last_flush>.35:
+                out.flush();last_flush=CLOCK()
+                if cnt>=30 and CLOCK()-last>.5 and (job/'events.jsonl').exists() and not (job/'HOLD').exists():
+                    (job/'HOLD').touch()
+        node.destroy_node()
+def report(d,job):
+    events=list(records(job/'events.jsonl')) if (job/'events.jsonl').exists() else []
+    spans=[];start=None
+    for e in events:
+        if e['event']=='start':start=e['t'] if not e['fast'] else None
+        elif e['event']=='end' and e.get('confirmed',True) and start is not None:spans.append((start,e['t']));start=None
+        else:start=None
+    saved={};pending=defaultdict(list);drops=0
+    for x in records(d/'dataset/sync_log.jsonl'):
+        j=x.get('episode_index')
+        if x['event']=='episode_started':pending[j]=[]
+        elif x['event']=='frame':pending[j].append(x)
+        elif x['event']=='episode_saved':saved[j]=pending.pop(j,[])
+        elif x['event']=='episode_invalidated':drops+=1
+    def active(t):return any(l<=t<=r for l,r in spans)
+    def p95(vals):return round(sorted(vals)[math.ceil(.95*len(vals))-1],2) if vals else None
+    groups=[defaultdict(list),defaultdict(list)];intervals=[]
+    for frames in saved.values():
+        if not frames:continue
+        intervals.append((frames[0]['anchor_stamp_sec'],frames[-1]['anchor_stamp_sec']))
+        prev=None
+        for x in frames:
+            t=x['anchor_stamp_sec'];b=active(t);g=groups[b];sd=x['sync_deltas_ms']
+            g['right'].append(abs(sd['image:hand_right']))
+            g['head'].append(max(abs(sd['image:rgbd_head_color']),abs(sd['image:rgbd_head_depth'])))
+            if prev is not None and active(prev)==b and t>prev:g['dt'].append(t-prev)
+            prev=t
+    file=job/'vr.jsonl'
+    if file.exists():
+        for t,ms in records(file):
+            if any(l<=t<=r for l,r in intervals):groups[active(t)]['vr'].append(ms)
+    result={}
+    for key,g in zip(['未传','上传'],groups):
+        dt=g['dt'];vr=g['vr']
+        row=dict(frames=len(g['right']),fps=round(len(dt)/sum(dt),3) if dt else None,
+                 wrist_p95_ms=p95(g['right']),head_p95_ms=p95(g['head']),
+                 over30=sum(max(a,b)>30 for a,b in zip(g['right'],g['head'])),
+                 vr_intervals=len(vr),vr_p95_ms=p95(vr),vr_max_ms=max(vr,default=None))
+        print('[实录]',key,row)
+        result[key]=row
+    if not groups[1]['right']:print('没有已保存帧落在实际上传窗口内，不能比较。')
+    if not any(g['vr'] for g in groups):print('没有收到录制期间的 VR 快照，控制间隔缺数据。')
+    write(job/'summary.json',dict(groups=result,invalidated=drops))
+def getengine():
+    official=HERE/'upload-raw'
+    check(hashlib.sha256(official.read_bytes()).hexdigest()==ID,'上传组件版本已变化')
+    u=runpy.run_path(str(official))
+    check(u['RID']=='366' and u['PREFIX']=='ZJZ/robots/366/raw_data/','设备身份不符')
+    return u
+def progress(job,phase,size=None):
+    f=job/'progress.json'
+    if size is None and f.exists() and time.time()-f.stat().st_mtime<8 and read(f)['phase']==phase:return
+    if size is None and f.exists():size=read(f).get('bytes')
+    write(f,dict(phase=phase,bytes=size,at=time.time()))
+def status(job):
+    print(job.name)
+    if (job/'verified.json').is_file():
+        r=read(job/'verified.json')
+        print('COS 已校验，%d 条，%d 帧，%.1f MB，回执时间 %s'%(r['n'],r['frames'],r['size']/1e6,time.strftime('%F %T',time.localtime((job/'verified.json').stat().st_mtime))))
+        return
+    if (job/'STOP').exists():print('已请求停止，未收到完成回执');return
+    if not (job/'progress.json').exists():
+        print('未收到完成回执，当前进度未知');return
+    r=read(job/'progress.json')
+    print('最近状态',r['phase'],'已核对 %.1f MB'%((r.get('bytes') or 0)/1e6),'更新于',time.strftime('%T',time.localtime(r['at'])))
+    if time.time()-r['at']>45:print('进度超过 45 秒未更新，请确认上传终端是否还在运行。')
+def run(d,job,u):
+    run_until=CLOCK()+7200
+    print('仅等待',d,'，最多两小时。采集终端照常操作，结束请先 F 封口成功，再 Q 退出。')
+    print('上传窗口 Ctrl+C 随时停止传输，不会停止采集。',flush=True)
+    while not (d/'dataset').is_dir():
+        stop_check(job)
+        progress(job,'等待测试目录')
+        check(CLOCK()<run_until,'等待超时')
+        time.sleep(.6)
+    check_paths(d,d/'dataset')
+    original=(u['cache']/'upload.lock').open('a')
+    try:fcntl.flock(original,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:raise Reject('另一个上传任务正在运行')
+    print('发现测试目录。首条作为基线，保存落盘后自动限速上传。')
+    ros=None
+    try:
+        if not closed(d):
+            with (job/'listener.log').open('a') as log:
+                ros=subprocess.Popen(['/usr/bin/python3','-B',str(Path(__file__).resolve()),'--listener',d.name],
+                    stdin=subprocess.DEVNULL,stdout=log,stderr=log,env={**os.environ,'ROS_DOMAIN_ID':'0','RMW_IMPLEMENTATION':'rmw_cyclonedds_cpp'})
+        b=Batch(d,job,u)
+        while CLOCK()<run_until:
+            stop_check(job)
+            check_paths(d,d/'dataset')
+            if closed(d):
+                if ros and ros.poll() is None:ros.terminate();ros.wait(timeout=5)
+                ros=None
+                progress(job,'检测到退出，正在检查封口')
+                print('检测到 Q，核对封口和文件稳定性。')
+                a=snapshot(d)
+                for _ in range(6):
+                    time.sleep(2)
+                    z=snapshot(d)
+                    if z==a:break
+                    a=z
+                else:raise Reject('退出时文件仍在变化，稍后重跑同一命令')
+                b.finish()
+                report(d,job)
+                return
+            if ros and ros.poll() is not None:
+                print('VR 监听未就绪，无法记录手柄间隔。')
+                ros=None
+            if (job/'HOLD').exists():
+                progress(job,'VR 保护暂停，等待 F 封口及 Q 退出')
+                if not getattr(b,'held',False):
+                    print('[保护] VR 快照间断，暂停预传直至正常退出。')
+                    b.held=True
+            else:
+                try:
+                    progress(job,'等待下一条落盘')
+                    if confirmed(d,b.i):
+                        b.stage()
+                        continue
+                except Paused:
+                    if not (job/'HOLD').exists():raise
+                    b=Batch(d,job,u)
+                except FileNotFoundError:
+                    if b.started or b.covered:raise Reject('保存文件变化，请核对后重试')
+            time.sleep(.6)
+        raise Reject('测试窗口到期，保留上传进度')
+    finally:
+        if ros and ros.poll() is None:ros.terminate();ros.wait(timeout=5)
+def main():
+    os.umask(0o077);logging.disable(logging.CRITICAL)
+    check(socket.gethostname()=='autolife-robot-366' and os.geteuid()!=0,'仅限 366 非 root 会话')
+    parser=argparse.ArgumentParser()
+    parser.add_argument('name',nargs='?',default='test_366_live_01')
+    parser.add_argument('--check',action='store_true')
+    parser.add_argument('--status',action='store_true')
+    parser.add_argument('--stop',action='store_true')
+    parser.add_argument('--report',action='store_true')
+    parser.add_argument('--listener',action='store_true',help=argparse.SUPPRESS)
+    arg=parser.parse_args()
+    check(safe_name(arg.name),'只能使用 test 或 test_ 开头的独立测试名')
+    d=ROOT/arg.name;job=WORK/arg.name
+    check(not ROOT.is_symlink() and not d.is_symlink() and not WORK.is_symlink() and not job.is_symlink(),'目录类型异常')
+    if arg.status:return status(job)
+    if arg.stop:
+        check((job/'armed.json').is_file(),'该测试未启动')
+        (job/'STOP').touch()
+        print('已通知该测试停止上传，不影响采集。')
+        return
+    if arg.listener:
+        from rclpy.executors import ExternalShutdownException
+        try:return monitor(job)
+        except ExternalShutdownException:return
+    if arg.report:return report(d,job)
+    u=getengine()
+    if arg.check:
+        u['connect']()
+        print('366 试用入口可用，未发送数据')
+        return
+    os.nice(15)
+    subprocess.run(['ionice','-c','3','-p',str(os.getpid())],check=True,stdout=subprocess.DEVNULL)
+    WORK.mkdir(exist_ok=True,mode=0o700)
+    with (WORK/'pilot.lock').open('a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Reject('试用上传程序已在运行')
+        if not (job/'armed.json').is_file():
+            check(not d.exists(),'首跑请先启动试用入口，使用尚不存在的新测试目录名')
+            job.mkdir(exist_ok=True,mode=0o700)
+            write(job/'armed.json',dict(name=d.name,time=time.time()))
+        check(read(job/'armed.json')['name']==d.name,'试用状态不一致')
+        if (job/'STOP').exists(): (job/'STOP').replace(job/'previous-stop')
+        if (job/'verified.json').exists():
+            print('已完成该批，重新核对。')
+        u['connect']()
+        try:run(d,job,u)
+        except (Exception,KeyboardInterrupt):
+            progress(job,'上传程序已退出，尚无完成回执')
+            raise
+if __name__=='__main__':
+    try:main()
+    except KeyboardInterrupt:sys.exit('已停止本次试用。原始采集不受影响，可重跑同一命令。')
+    except (Reject,Paused) as e:sys.exit('试用停止，未改动原始数据。'+str(e))
+    except Exception as e:
+        import traceback
+        print('上传或统计未完成，重新运行同一命令可复核。',type(e).__name__,getattr(e,'get_status_code',lambda:None)(),[(Path(z.filename).name,z.lineno) for z in traceback.extract_tb(e.__traceback__)[-4:]])
+        sys.exit(1)

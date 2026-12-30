@@ -163,6 +163,23 @@ if [ "${VR_CONTROL}" = "1" ]; then
     python3 "${VR_ARGS[@]}" --check-config
 fi
 
+# 366 only. Preflight before starting any recorder or control process.
+AFTERQ_READY=0
+AFTERQ_QUIT=0
+if [[ "${ROBOT_ID}" == 366 && "$(hostname)" == autolife-robot-366 &&
+      "${AUTO_UPLOAD_366:-1}" == 1 && "${_COLLECTOR_DAGGER_RECORDING:-0}" != 1 &&
+      "${OUTPUT_BASE_DIR%/}" == "$HOME/collector_data" && ! -e "$BASE_DIR" &&
+      ( "$TASK_NAME" == hotel_scene_dataset_* || "$TASK_NAME" == test_366_* ) ]]; then
+    if timeout 18s /usr/bin/python3 -IBu "$HOME/Documents/afterq366.py" arm "$TASK_NAME" </dev/null; then
+        AFTERQ_READY=1
+        echo "[上传] 366 已接单。请先 F 封口成功，再 Q 退出。"
+    else
+        echo "[上传] 未确认接单，本地采集继续。结束后请查 status。" >&2
+    fi
+elif [[ "$ROBOT_ID" == 366 ]]; then
+    echo "[上传] 此批未启用自动上传。"
+fi
+
 mkdir -p "${BASE_DIR}" "${LOG_DIR}"
 
 # Serialize startup as well as recording. The dataset lock is acquired later;
@@ -237,7 +254,7 @@ cleanup_session() {
             kill -0 "${RECORDER_PID}" 2>/dev/null || break
             send_control "quit" >/dev/null 2>&1 || true
         done
-        wait "${RECORDER_PID}" || echo "WARNING: recorder exited with an error; inspect ${LOG_PREFIX}.record_lerobot_official.log" >&2
+        wait "${RECORDER_PID}" || { AFTERQ_QUIT=0; echo "WARNING: recorder exited with an error; inspect ${LOG_PREFIX}.record_lerobot_official.log" >&2; }
     fi
 
     if [ -f "${PIDFILE}" ]; then
@@ -264,6 +281,13 @@ cleanup_session() {
     echo ""
     python3 "${CONTROL_SCRIPT}" summary --dataset-root "${DATASET_ROOT}" || true
     python3 "${CONTROL_SCRIPT}" sync-report --sync-log "${DATASET_ROOT}/sync_log.jsonl" || true
+    if [[ "${AFTERQ_READY:-0}" == 1 ]]; then
+        if [[ "$AFTERQ_QUIT" == 1 ]] && timeout 6s /usr/bin/python3 -IBu "$HOME/Documents/afterq366.py" confirm "$TASK_NAME" </dev/null; then
+            echo "[上传] F、Q 已确认，366 将在后台校验并上传。可以关闭采集电脑，机器人请保持开机联网。"
+        else
+            echo "[上传] 未确认后台交接，请检查封口和上传状态。" >&2
+        fi
+    fi
     echo "=============================================="
 }
 
@@ -613,7 +637,7 @@ while true; do
             [qQ])
                 echo ""
                 echo "[control] quit"
-                send_control "quit" || true
+                if send_control "quit"; then AFTERQ_QUIT=1; fi
                 break
                 ;;
             *)
