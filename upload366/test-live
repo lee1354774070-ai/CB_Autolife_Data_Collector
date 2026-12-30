@@ -138,7 +138,7 @@ class Batch:
         self.d=d;self.job=job;self.u=u
         self.c=u['connect'].__globals__['c']
         self.bucket=u['BUCKET']
-        self.key='ZJZ/robots/366/raw_data/_checks/NOT_FOR_TRAINING/'+d.name+'/dataset.tar'
+        self.key=u['PREFIX']+'_checks/NOT_FOR_TRAINING/'+d.name+'/dataset.tar'
         self.receipt=self.key[:-3]+'json'
         self.common=dict(Bucket=self.bucket,Key=self.key)
         self.state=job/'upload.json'
@@ -325,11 +325,11 @@ def report(d,job):
     if not groups[1]['right']:print('没有已保存帧落在实际上传窗口内，不能比较。')
     if not any(g['vr'] for g in groups):print('没有收到录制期间的 VR 快照，控制间隔缺数据。')
     write(job/'summary.json',dict(groups=result,invalidated=drops))
-def getengine():
-    official=HERE/'upload-raw'
+def getengine(rid='366'):
+    official=Path.home()/'robot_workspace/shared/raw-tools/upload-raw'
     check(hashlib.sha256(official.read_bytes()).hexdigest()==ID,'上传组件版本已变化')
     u=runpy.run_path(str(official))
-    check(u['RID']=='366' and u['PREFIX']=='ZJZ/robots/366/raw_data/','设备身份不符')
+    check(u['RID']==rid and u['PREFIX']==f'ZJZ/robots/{rid}/raw_data/','设备身份不符')
     return u
 def progress(job,phase,size=None):
     f=job/'progress.json'

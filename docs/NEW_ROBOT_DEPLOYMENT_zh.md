@@ -170,6 +170,16 @@ sudo /usr/bin/python3 -IB scripts/hand_sensor_ports.py --remove
 ```
 
 <a id="stationary"></a>
+### 新机器配置后台上传
+
+部署本仓库后，在机器人原生采集账号下执行一次。首次按提示输入团队安装码，已安装的机器复用原有身份。
+
+```bash
+bash ~/CB_Autolife_Data_Collector/upload366/configure.sh
+```
+
+使用当天的新正式批次名或 `test_本机编号_名称` 试采。确认「已接单」，保存后 F 封口，再按 Q，等到「可以关闭采集电脑」才断开。下方 rgb_check 等普通验收目录不会自动上传。详见[状态检查与回退](../upload366/README.md)。
+
 ## 4. 静止实录、退出和续录验收
 
 确认机器人空闲且无人遥操；启用了相机会话切换的站点可能短暂中断画面。保持关节不动，在已确认的数据盘上使用全新的非训练目录。在**同一机器人终端**执行：

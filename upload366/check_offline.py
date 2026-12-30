@@ -5,11 +5,6 @@ from types import SimpleNamespace
 PYFILE=Path(__file__).resolve().parent/'test-live'
 if not __debug__:raise SystemExit('Assertions required')
 u=runpy.run_path(str(PYFILE))
-if sys.platform=='linux':
-    # Load only the pinned client from the robot installation.
-    installed=Path.home()/'robot_workspace/shared/raw-tools/test-live'
-    assert installed.read_bytes()==PYFILE.read_bytes()
-    u=runpy.run_path(str(installed))
 B=u['Batch']
 def fixture(d,size=4340000):
     ds=d/'dataset'
@@ -52,7 +47,18 @@ class Fake:
     def put_object(self,Key,Body,**kw):self.objects[Key]=Body
     def get_object(self,Key,**kw):return dict(Body=SimpleNamespace(get_raw_stream=lambda:io.BytesIO(self.objects[Key])))
 import fcntl
-m=runpy.run_path(str(PYFILE.with_name('afterq366.py')))
+from unittest.mock import patch
+import socket
+real_host=socket.gethostname()
+with patch('socket.gethostname',return_value='autolife-robot-347'):
+    m=runpy.run_path(str(PYFILE.with_name('afterq366.py')))
+assert m['valid']('test_347_trial') and not m['valid']('test_366_trial')
+assert not m['robot_id']('laptop-347') and m['unit']('abc').startswith('afterq347-')
+assert m['sha'](PYFILE)==m['PILOT']
+rid=m['robot_id'](real_host) or '347'
+with patch('socket.gethostname',return_value='robot-'+rid):
+    m=runpy.run_path(str(PYFILE.with_name('afterq366.py')))
+prefix=f'ZJZ/robots/{rid}/raw_data/'
 if sys.platform!='linux':
     # macOS has no /proc/locks. Test contention on the fixture lock directly.
     def fixture_busy(root):
@@ -75,7 +81,7 @@ def checks(tmp):
     cache=tmp/'tmpcache';cache.mkdir()
     for n in ['../test_366_x','test_366_/x','hotel_scene_dataset_invalid','hotel_scene_dataset_261225_w/1']:
         assert not m['valid'](n)
-    for name in ['test_366_trial','hotel_scene_dataset_'+time.strftime('%y%m%d')+'_sample']:
+    for name in [f'test_{rid}_trial','hotel_scene_dataset_'+time.strftime('%y%m%d')+'_sample']:
         c=CheckCloud()
         d=root/name;job=tmp/name;job.mkdir()
         m['fresh'](name,job,root);armed=m['read'](job/'armed.json')['at']
@@ -98,13 +104,13 @@ def checks(tmp):
         sealfile.write_bytes(seal_data)
         with m['lock'](job):reject(m['lock'],job)
         if sys.platform=='linux':
-            engine=u['getengine']()
+            engine=u['getengine'](rid)
             gl=engine['connect'].__globals__
             gl.update(ROOT=root,cache=cache,c=c,alt=c,head=c.head)
             engine.update(ROOT=root,cache=cache,head=c.head)
         else:
             if name.startswith('hotel'):continue
-            engine=dict(BUCKET='fake',head=c.head,connect=connect,cache=cache,inspect=lambda d:dict(name=name,n=1,frames=2,bytes=2,stamp='v'))
+            engine=dict(BUCKET='fake',PREFIX=prefix,head=c.head,connect=connect,cache=cache,inspect=lambda d:dict(name=name,n=1,frames=2,bytes=2,stamp='v'))
         with (cache/'upload.lock').open('a') as held:
             fcntl.flock(held,fcntl.LOCK_EX)
             try:m['ship'](job,d,u,engine)
@@ -123,11 +129,12 @@ def checks(tmp):
 with tempfile.TemporaryDirectory() as tmp:checks(Path(tmp))
 from unittest.mock import patch
 with tempfile.TemporaryDirectory() as tmp:
-    dis=Path(tmp)/'test_366_proof_deadbeef';dis.mkdir()
+    dis=Path(tmp)/f'test_{rid}_proof_deadbeef';dis.mkdir()
     c=CheckCloud()
-    env=dict(connect=connect,head=c.head,BUCKET='fake')
+    env=dict(connect=connect,head=c.head,BUCKET='fake',PREFIX=prefix)
     with patch('time.sleep',lambda n:None):
         m['smoke'](dis,u,env)
+    assert all(k.startswith(prefix) for k in c.objects)
     assert c.n==4 and m['read'](dis/'verified.json')['size']==3146752
     print('OK simulated proof / size / CRC64 / receipt')
 with patch.dict(os.environ, {'SSH_CONNECTION':'test'}):
@@ -135,7 +142,7 @@ with patch.dict(os.environ, {'SSH_CONNECTION':'test'}):
 print('OK reject attached session')
 if sys.platform=='linux':
     from unittest.mock import Mock
-    eng=u['getengine']()
+    eng=u['getengine'](rid)
     g=eng['connect'].__globals__
     now=[time.time()]
     start=now[0]

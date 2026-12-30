@@ -163,20 +163,23 @@ if [ "${VR_CONTROL}" = "1" ]; then
     python3 "${VR_ARGS[@]}" --check-config
 fi
 
-# 366 only. Preflight before starting any recorder or control process.
+# Bundle the worker with the collector. Never infer upload identity from a default ID.
 AFTERQ_READY=0
 AFTERQ_QUIT=0
-if [[ "${ROBOT_ID}" == 366 && "$(hostname)" == autolife-robot-366 &&
-      "${AUTO_UPLOAD_366:-1}" == 1 && "${_COLLECTOR_DAGGER_RECORDING:-0}" != 1 &&
-      "${OUTPUT_BASE_DIR%/}" == "$HOME/collector_data" && ! -e "$BASE_DIR" &&
-      ( "$TASK_NAME" == hotel_scene_dataset_* || "$TASK_NAME" == test_366_* ) ]]; then
-    if timeout 18s /usr/bin/python3 -IBu "$HOME/Documents/afterq366.py" arm "$TASK_NAME" </dev/null; then
+AFTERQ_HELPER="$SCRIPT_DIR/upload366/afterq366.py"
+AFTERQ_ENABLED="${AUTO_UPLOAD:-1}"
+if [[ "$ROBOT_ID" == 366 && "${AUTO_UPLOAD_366:-1}" == 0 ]]; then AFTERQ_ENABLED=0; fi
+if [[ "$AFTERQ_ENABLED" == 1 && "${_COLLECTOR_DAGGER_RECORDING:-0}" != 1 &&
+      "$ROBOT_ID" =~ ^[0-9]{3,10}$ && "${OUTPUT_BASE_DIR%/}" == "$HOME/collector_data" &&
+      ! -e "$BASE_DIR" && -f "$HOME/robot_workspace/shared/raw-tools/upload-raw" &&
+      ( "$TASK_NAME" == hotel_scene_dataset_* || "$TASK_NAME" == "test_${ROBOT_ID}_"* ) ]]; then
+    if timeout 18s /usr/bin/python3 -IBu "$AFTERQ_HELPER" arm "$TASK_NAME" </dev/null; then
         AFTERQ_READY=1
-        echo "[上传] 366 已接单。请先 F 封口成功，再 Q 退出。"
+        echo "[上传] $ROBOT_ID 已接单。请先 F 封口成功，再 Q 退出。"
     else
         echo "[上传] 未确认接单，本地采集继续。结束后请查 status。" >&2
     fi
-elif [[ "$ROBOT_ID" == 366 ]]; then
+elif [[ "$TASK_NAME" == hotel_scene_dataset_* || "$TASK_NAME" == test_* ]]; then
     echo "[上传] 此批未启用自动上传。"
 fi
 
@@ -282,8 +285,8 @@ cleanup_session() {
     python3 "${CONTROL_SCRIPT}" summary --dataset-root "${DATASET_ROOT}" || true
     python3 "${CONTROL_SCRIPT}" sync-report --sync-log "${DATASET_ROOT}/sync_log.jsonl" || true
     if [[ "${AFTERQ_READY:-0}" == 1 ]]; then
-        if [[ "$AFTERQ_QUIT" == 1 ]] && timeout 6s /usr/bin/python3 -IBu "$HOME/Documents/afterq366.py" confirm "$TASK_NAME" </dev/null; then
-            echo "[上传] F、Q 已确认，366 将在后台校验并上传。可以关闭采集电脑，机器人请保持开机联网。"
+        if [[ "$AFTERQ_QUIT" == 1 ]] && timeout 6s /usr/bin/python3 -IBu "$AFTERQ_HELPER" confirm "$TASK_NAME" </dev/null; then
+            echo "[上传] F、Q 已确认，$ROBOT_ID 将在后台校验并上传。可以关闭采集电脑，机器人请保持开机联网。"
         else
             echo "[上传] 未确认后台交接，请检查封口和上传状态。" >&2
         fi
